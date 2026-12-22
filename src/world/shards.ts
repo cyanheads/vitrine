@@ -25,7 +25,7 @@ export class Shard {
   readonly body: GlassBody;
   private readonly local: readonly Point[];
 
-  constructor(outline: readonly Point[], tint: GlassBody['tint']) {
+  constructor(outline: readonly Point[], whole: Pick<GlassBody, 'owner' | 'tint'>) {
     const points = signedArea(outline) < 0 ? [...outline].reverse() : [...outline];
     let cx = 0;
     let cy = 0;
@@ -42,10 +42,11 @@ export class Shard {
       return { x: dx * shrink, y: dy * shrink };
     });
     this.body = {
+      owner: whole.owner,
       kind: 2,
       nodes: new Float32Array(points.length * 4),
       count: points.length,
-      tint,
+      tint: whole.tint,
       sung: null,
       bevel: 5,
     };
@@ -147,7 +148,7 @@ export function shatter(body: GlassBody, length: number, struck: Point, random: 
       : crackLens(body, length < 180 ? 5 : length < 420 ? 8 : 11, struck, random);
   const shards = outlines
     .filter((o) => Math.abs(signedArea(o)) > 12)
-    .map((o) => new Shard(o, body.tint));
+    .map((o) => new Shard(o, body));
   for (const shard of shards) {
     const dx = shard.x - struck.x;
     const dy = shard.y - struck.y;

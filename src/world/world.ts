@@ -5,7 +5,7 @@
  * list of things worth hearing.
  */
 
-import type { GlassBody, Moment, View } from '../light/scene.ts';
+import type { GlassBody, Moment, Received, View } from '../light/scene.ts';
 import { noteColour } from '../light/spectrum.ts';
 import { Creature, type Urge } from './creature.ts';
 import type { Kept } from './link.ts';
@@ -59,8 +59,10 @@ export class World {
   private script: { title: Title; stroke: number; at: number; pause: number } | null = null;
   private titleHeldFor = 0;
   private lastClinkS = 0;
-  /** Pairs in contact, so a touch sounds once and not every frame. */
-  private readonly touching = new Set<string>();
+  private lastId = 0;
+  /** For each piece, those it is in contact with, so a touch sounds once and not
+   * every frame. Weak, because pieces leave while touching. */
+  private readonly touching = new WeakMap<Creature, WeakSet<Creature>>();
 
   constructor(view: View, options: { calm: boolean }) {
     this.view = view;
@@ -219,6 +221,7 @@ export class World {
     drawnAt?: Date,
   ): Creature {
     const creature = new Creature(outline, {
+      id: ++this.lastId,
       phase,
       heatAt,
       ...(drawnAt ? { drawnAt } : {}),
@@ -244,8 +247,8 @@ export class World {
 
   // Time --------------------------------------------------------------------
 
-  /** Advance the world. `received` is last frame's light per rendered body. */
-  update(dt: number, received: ArrayLike<number>): readonly WorldEvent[] {
+  /** Advance the world. `received` is keyed by creature id. */
+  update(dt: number, received: Received): readonly WorldEvent[] {
     this.events.length = 0;
     this.timeS += dt;
     // The star pours itself into the glass it is laying, then recovers.
@@ -388,6 +391,7 @@ export class World {
     const dense = Math.min(TRAIL_DENSE, Math.max(2, coarse * 2 - 1));
     refine(this.trailChain, coarse, false, dense, this.trailNodes);
     return {
+      owner: 0,
       kind: 0,
       nodes: this.trailNodes,
       count: dense,
@@ -444,13 +448,12 @@ export class World {
     this.aim.y = Math.sin(angle);
   }
 
-  private shareLight(dt: number, received: ArrayLike<number>): void {
-    let index = 0;
+  private shareLight(dt: number, received: Received): void {
     const blend = 1 - Math.exp(-dt * 6);
     for (const c of this.creatures) {
-      let sum = 0;
-      for (let i = 0; i < c.bodies.length; i++) sum += received[index++] ?? 0;
-      c.light += (1 - Math.exp(-sum * 13) - c.light) * blend;
+      // A piece too new to have been counted is still in the dark.
+      const share = received.get(c.id) ?? 0;
+      c.light += (1 - Math.exp(-share * 13) - c.light) * blend;
     }
   }
 
@@ -520,15 +523,15 @@ export class World {
     for (let i = 0; i < creatures.length; i++) {
       const a = creatures[i] as Creature;
       if (a.phase === 'broken' || a.phase === 'held') continue;
+      const touching = this.touching.get(a) ?? new WeakSet<Creature>();
+      this.touching.set(a, touching);
       for (let j = i + 1; j < creatures.length; j++) {
         const b = creatures[j] as Creature;
         if (b.phase === 'broken' || b.phase === 'held') continue;
         const impact = a.jostle(b, dt);
-        const pair = `${a.name}|${b.name}`;
-        const fresh = !this.touching.has(pair);
-        if (impact > 0) this.touching.add(pair);
-        else if (Math.hypot(a.x - b.x, a.y - b.y) > (a.reach + b.reach) * 0.9)
-          this.touching.delete(pair);
+        const fresh = !touching.has(b);
+        if (impact > 0) touching.add(b);
+        else if (Math.hypot(a.x - b.x, a.y - b.y) > (a.reach + b.reach) * 0.9) touching.delete(b);
         if (fresh && impact > 12 && this.timeS - this.lastClinkS > 0.4) {
           this.lastClinkS = this.timeS;
           this.events.push({

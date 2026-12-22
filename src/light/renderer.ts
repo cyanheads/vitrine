@@ -69,6 +69,14 @@ interface Targets {
   up: GPUTexture[];
 }
 
+/** A copy of one frame's tally on its way back from the GPU. */
+interface Readback {
+  readonly buffer: GPUBuffer;
+  /** Owner of each body in the frame it was copied from. */
+  owners: readonly number[];
+  busy: boolean;
+}
+
 export class Renderer {
   private readonly device: GPUDevice;
   private readonly context: GPUCanvasContext;
@@ -93,7 +101,7 @@ export class Renderer {
   private readonly horizon: GPUBuffer;
   private readonly legs: GPUBuffer;
   private readonly tally: GPUBuffer;
-  private readonly readbacks: { buffer: GPUBuffer; busy: boolean }[];
+  private readonly readbacks: Readback[];
 
   private targets: Targets | null = null;
   private view: View = { width: 1, height: 1 };
@@ -103,10 +111,10 @@ export class Renderer {
   private hotPower = 0;
 
   /**
-   * Light arriving at each body last frame, as a fraction of the star's whole
-   * output. Indexed like the `bodies` passed to `render`, a few frames late.
+   * Light arriving at each owner's glass, from a frame or a few ago. Keyed by
+   * owner because by the time a count is read back the bodies have moved up.
    */
-  readonly received = new Float32Array(MAX_BODIES);
+  readonly received = new Map<number, number>();
 
   /** @throws {UnsupportedError} when WebGPU is missing or offers no adapter. */
   static async create(canvas: HTMLCanvasElement, onLost: () => void): Promise<Renderer> {
@@ -154,6 +162,7 @@ export class Renderer {
     );
     this.readbacks = Array.from({ length: 3 }, () => ({
       buffer: make(TALLY_WORDS * 4, GPUBufferUsage.MAP_READ),
+      owners: [],
       busy: false,
     }));
     device.queue.writeBuffer(this.spectrum, 0, buildSpectrum());
@@ -393,16 +402,23 @@ export class Renderer {
     const readback = this.readbacks.find((r) => !r.busy);
     if (readback) encoder.copyBufferToBuffer(this.tally, 0, readback.buffer, 0, TALLY_WORDS * 4);
     device.queue.submit([encoder.finish()]);
-    if (readback) this.collect(readback);
+    if (readback) {
+      readback.owners = moment.bodies.slice(0, bodyCount).map((b) => b.owner);
+      this.collect(readback);
+    }
     this.frameIndex++;
   }
 
-  private collect(readback: { buffer: GPUBuffer; busy: boolean }): void {
+  private collect(readback: Readback): void {
     readback.busy = true;
     readback.buffer.mapAsync(GPUMapMode.READ).then(
       () => {
         const words = new Uint32Array(readback.buffer.getMappedRange());
-        for (let i = 0; i < MAX_BODIES; i++) this.received[i] = (words[4 + i] as number) / 4e6;
+        const { received } = this;
+        received.clear();
+        readback.owners.forEach((owner, i) => {
+          received.set(owner, (received.get(owner) ?? 0) + (words[4 + i] as number) / 4e6);
+        });
         readback.buffer.unmap();
         readback.busy = false;
       },

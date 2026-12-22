@@ -7,6 +7,9 @@
 export type BodyKind = 0 | 1 | 2;
 
 export interface GlassBody {
+  /** Whose glass this is. Light is counted per owner, so the pieces of a broken
+   * creature add up. 0 belongs to no one. */
+  readonly owner: number;
   readonly kind: BodyKind;
   /** x, y, radius, heat per node. Outlines (1, 2) ignore radius and must wind so
    * that (tangent.y, -tangent.x) points outward. */
@@ -34,6 +37,9 @@ export interface Moment {
   readonly timeS: number;
   readonly dtS: number;
 }
+
+/** Light that reached each owner's glass, as a fraction of the star's output. */
+export type Received = Pick<ReadonlyMap<number, number>, 'get'>;
 
 /** Size of the visible world in world units. */
 export interface View {

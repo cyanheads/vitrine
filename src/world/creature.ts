@@ -17,6 +17,8 @@ import { readVoice, type Voice } from './voice.ts';
 export type Phase = 'held' | 'cooling' | 'awake' | 'broken';
 
 export interface CreatureOptions {
+  /** Tells it apart from every other piece in the case, twins included. */
+  readonly id: number;
   readonly phase: Phase;
   /** Heat along the body, 0 at the start of the line and 1 at its end. */
   readonly heatAt: (u: number) => number;
@@ -59,6 +61,7 @@ function wrapAngle(a: number): number {
 }
 
 export class Creature {
+  readonly id: number;
   readonly outline: Outline;
   readonly name: string;
   readonly voice: Voice;
@@ -115,6 +118,7 @@ export class Creature {
   private brokenFor = 0;
 
   constructor(outline: Outline, options: CreatureOptions) {
+    this.id = options.id;
     this.outline = outline;
     this.phase = options.phase;
     this.drawnAt = options.drawnAt ?? new Date();
@@ -217,6 +221,7 @@ export class Creature {
 
   private get body(): GlassBody {
     return {
+      owner: this.id,
       kind: this.closed ? 1 : 0,
       nodes: this.dense,
       count: this.denseCount,

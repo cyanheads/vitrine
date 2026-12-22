@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { Received } from '../../src/light/scene.ts';
 import type { Creature } from '../../src/world/creature.ts';
 import type { Point } from '../../src/world/stroke.ts';
 import { World, type WorldEvent } from '../../src/world/world.ts';
 import { heart, line, ring, spiral, wave } from '../drawings.ts';
 
 const VIEW = { width: 1265, height: 790 };
-const BRIGHT = new Float32Array(64).fill(0.08);
-const DARK = new Float32Array(64);
+const BRIGHT: Received = { get: () => 0.08 };
+const DARK: Received = new Map();
 const FRAME = 1 / 60;
 
 function draw(world: World, trail: readonly Point[]): Creature {
@@ -19,7 +20,7 @@ function draw(world: World, trail: readonly Point[]): Creature {
   return creature;
 }
 
-function run(world: World, seconds: number, light: ArrayLike<number> = BRIGHT): WorldEvent[] {
+function run(world: World, seconds: number, light: Received = BRIGHT): WorldEvent[] {
   const events: WorldEvent[] = [];
   for (let i = 0; i < seconds / FRAME; i++) events.push(...world.update(FRAME, light));
   return events;
@@ -95,6 +96,23 @@ describe('living in the case', () => {
     draw(world, wave(300, 300, 400, 80, 1));
     expect(run(world, 12, DARK).filter((e) => e.type === 'note')).toHaveLength(0);
     expect(run(world, 12, BRIGHT).filter((e) => e.type === 'note').length).toBeGreaterThan(3);
+  });
+
+  it('keeps its own light when a piece before it breaks or leaves', () => {
+    const world = newCase();
+    const lens = draw(world, ring(400, 400, 80));
+    const rod = draw(world, wave(700, 300, 300, 40, 1));
+    const lit: Received = new Map([[rod.id, 0.3]]);
+    run(world, 3, lit);
+    const before = rod.light;
+    expect(before).toBeGreaterThan(0.5);
+    world.strike(lens.x, lens.y);
+    run(world, 0.5, lit);
+    expect(lens.light).toBeLessThan(0.01);
+    expect(rod.light).toBeCloseTo(before, 2);
+    // The rendered pieces all answer to the creature they came from.
+    const owners = world.moment(FRAME).bodies.map((b) => b.owner);
+    expect(new Set(owners)).toEqual(new Set([lens.id, rod.id]));
   });
 
   it('retires the oldest piece when the case is full', () => {

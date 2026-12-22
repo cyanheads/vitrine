@@ -28,8 +28,8 @@ describe('a case in a link', () => {
   });
 
   it('delivers the same creatures: name, song and all', () => {
-    const born = (k: (typeof kept)[number]) =>
-      new Creature(k.outline, { phase: 'held', heatAt: () => 0 });
+    const born = (k: (typeof kept)[number], i: number) =>
+      new Creature(k.outline, { id: i + 1, phase: 'held', heatAt: () => 0 });
     const sent = kept.map(born);
     // Sent from where they have drifted to, not from where they were drawn.
     for (const c of sent) c.x += 37.41;
