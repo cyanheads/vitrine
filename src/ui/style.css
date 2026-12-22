@@ -1,0 +1,206 @@
+@import "@fontsource/alegreya-sans/latin-400.css";
+@import "@fontsource/alegreya-sans/latin-400-italic.css";
+@import "@fontsource/alegreya-sans/latin-500.css";
+@import "@fontsource/alegreya-sans/latin-700.css";
+
+:root {
+  --bottle: #04100f;
+  --ink: #0a1513;
+  --paper-dim: #93a19a;
+  --paper-lit: #fdfcf4;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bottle);
+  color: var(--ink);
+  font-family: "Alegreya Sans", "Gill Sans", sans-serif;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#case {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#case[data-mode="over"] {
+  cursor: grab;
+}
+
+#case[data-mode="hold"] {
+  cursor: grabbing;
+}
+
+/* A museum label. Its paper is lit by the star, not by the stylesheet. */
+.placard {
+  position: fixed;
+  left: max(28px, env(safe-area-inset-left));
+  bottom: max(28px, env(safe-area-inset-bottom));
+  width: 16.3em;
+  padding: 1.03em 1.16em 0.78em;
+  border-radius: 2px;
+  background: radial-gradient(
+      circle 620px at var(--star-x, 0) var(--star-y, 0),
+      color-mix(in oklab, var(--paper-lit) calc(var(--star-power, 1) * 100%), transparent),
+      transparent
+    )
+    var(--paper-dim);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.35) inset;
+  font-size: clamp(15.5px, 0.33vw + 10.6px, 24px);
+  line-height: 1.36;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 1.4s ease,
+    visibility 0s 1.4s;
+}
+
+.placard[data-shown="true"] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 1.4s ease;
+}
+
+.faces {
+  position: relative;
+}
+
+.about,
+.specimen {
+  transition: opacity 0.35s ease;
+}
+
+/* Only the face in view gives the card its height. */
+.placard[data-view="about"] .specimen,
+.placard[data-view="specimen"] .about {
+  position: absolute;
+  inset: 0 0 auto;
+  opacity: 0;
+  pointer-events: none;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+h1 {
+  font-size: 1.61em;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  margin-bottom: 7px;
+}
+
+h2 {
+  font-size: 1.48em;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.12;
+  margin-bottom: 7px;
+}
+
+.how {
+  margin-top: 8px;
+  font-size: 0.9em;
+  line-height: 1.4;
+}
+
+.controls {
+  display: flex;
+  gap: 0.9em;
+  margin: 0.84em -1.16em 0;
+  padding: 0.65em 1.16em 0;
+  border-top: 1px solid rgb(10 21 19 / 0.28);
+}
+
+.controls[hidden] {
+  display: none;
+}
+
+button {
+  appearance: none;
+  border: 0;
+  padding: 3px 0;
+  background: none;
+  color: inherit;
+  font:
+    500 0.9em / 1.3 "Alegreya Sans",
+    "Gill Sans",
+    sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+}
+
+button:hover {
+  text-decoration-color: currentColor;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .placard {
+    left: 14px;
+    right: 14px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    width: auto;
+    padding: 12px 16px 8px;
+  }
+
+  .controls {
+    margin: 10px -16px 0;
+    padding: 6px 16px 0;
+    gap: 22px;
+  }
+
+  button {
+    padding: 8px 0;
+  }
+
+  /* Once someone has drawn, the case needs the room more than the words do. */
+  .placard[data-settled="true"] .faces {
+    display: none;
+  }
+
+  .placard[data-settled="true"] .controls {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .placard[data-settled="true"][data-view="specimen"] .faces {
+    display: block;
+    padding-bottom: 6px;
+  }
+
+  .placard[data-settled="true"][data-view="specimen"] .about {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .placard,
+  .about,
+  .specimen {
+    transition: none;
+  }
+}

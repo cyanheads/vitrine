@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { CHORD_BEATS, frequencyOf, noteNames, pitchOf, rootOf } from '../../src/sound/harmony.ts';
+import { readVoice } from '../../src/world/voice.ts';
+import { line } from '../drawings.ts';
+
+describe('harmony', () => {
+  it('climbs the home chord from D4', () => {
+    expect([0, 1, 2, 3, 4, 5].map((step) => pitchOf(step, 0, 0))).toEqual([62, 64, 65, 69, 72, 74]);
+  });
+
+  it('keeps every step inside the chord of the moment', () => {
+    const second = Array.from({ length: 8 }, (_, step) => pitchOf(step, -1, CHORD_BEATS) % 12);
+    for (const pitch of second) expect([10, 2, 5, 9, 4]).toContain(pitch);
+    expect(rootOf(0) % 12).toBe(2);
+    expect(rootOf(CHORD_BEATS) % 12).toBe(10);
+  });
+
+  it('tunes A4 to 440 and names notes low to high', () => {
+    expect(frequencyOf(69)).toBe(440);
+    expect(noteNames([3, 0, null, 0], 0)).toEqual(['D', 'A']);
+  });
+});
+
+describe('a voice', () => {
+  it('rises with a rising line and drones on a flat one', () => {
+    const rising = readVoice(line(0, 300, 200, 0), 360, 0).phrase.filter((s) => s !== null);
+    expect(rising).toEqual([0, 2, 4, 5, 7].slice(0, rising.length));
+    const flat = readVoice(line(0, 100, 360, 100), 360, 0).phrase.filter((s) => s !== null);
+    expect(new Set(flat).size).toBe(1);
+  });
+
+  it('gives small things high voices and large things low ones', () => {
+    expect(readVoice(line(0, 0, 60, 0), 60, 0).register).toBe(1);
+    expect(readVoice(line(0, 0, 600, 0), 600, 0).register).toBe(-1);
+  });
+});
