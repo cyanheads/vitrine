@@ -9,6 +9,23 @@
       content="Draw with a star: the line is molten glass that cools, wakes up, and sings when light passes through it."
     />
     <title>Vitrine</title>
+    <link rel="canonical" href="https://vitrine.caseyjhand.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://vitrine.caseyjhand.com/" />
+    <meta property="og:title" content="Vitrine" />
+    <meta
+      property="og:description"
+      content="Draw with a star: the line is molten glass that cools, wakes up, and sings when light passes through it."
+    />
+    <meta property="og:image" content="https://vitrine.caseyjhand.com/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="The word vitrine in glowing glass, throwing rainbows across a dark case from the star above it."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2304100f'/%3E%3Cpath d='M7 9c3-3 5 2 6 7s2 7 4 7 6-7 7-13' fill='none' stroke='%23ff9a3c' stroke-width='4.4' stroke-linecap='round'/%3E%3C/svg%3E"
@@ -19,31 +36,42 @@
     <canvas
       id="case"
       role="img"
-      aria-label="A dark case of glass creatures, lit by a star that follows the pointer"
+      aria-label="A dark case of living glass, lit by a star you move"
+      aria-describedby="keys"
     ></canvas>
-    <aside class="placard" data-view="about" aria-label="About this piece">
+    <aside class="placard" data-view="about" data-part="first" aria-label="About this piece">
       <div class="faces">
         <div class="about">
           <h1>Vitrine</h1>
-          <p>
-            Draw anywhere. The line is molten glass. When it cools it wakes up, and it sings while
-            light is on it.
+          <p class="what">
+            Draw anywhere. The line is molten glass. It cools, wakes up, and sings in the light.
           </p>
-          <p class="how">
-            Drag a piece to move it, or throw it out. Double-click to break it; it mends. Scroll or
-            pinch to narrow the light.
+          <p class="how" data-for="mouse">
+            Drag a piece to move it, or throw it out. Double-click to break it; it mends. Scroll to
+            narrow the light.
+          </p>
+          <p class="how" data-for="touch">
+            Drag a piece to move it, or throw it out. Double-tap to break it; it mends. Drag the
+            star to carry the light, and pinch to narrow it.
+          </p>
+          <p class="how" data-for="keys" id="keys">
+            Arrow keys carry the star. Space starts a line and ends it, or picks up a piece and puts
+            it down. N goes to the next piece, B breaks it; it mends. Plus and minus narrow and
+            widen the light.
           </p>
         </div>
-        <div class="specimen" aria-live="polite" inert>
+        <div class="specimen" inert>
           <h2>A piece of glass</h2>
           <p class="drawn"></p>
           <p class="sings"></p>
         </div>
       </div>
+      <p class="spoken" role="status"></p>
       <div class="controls">
-        <button id="sound" type="button" aria-pressed="true">Sound on</button>
+        <button id="sound" type="button" aria-keyshortcuts="M">Sound on</button>
         <button id="link" type="button">Copy link</button>
         <button id="empty" type="button">Empty the case</button>
+        <button id="about" type="button" aria-expanded="false">About</button>
       </div>
     </aside>
     <script type="module" src="/src/main.ts"></script>

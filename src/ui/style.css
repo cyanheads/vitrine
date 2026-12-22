@@ -1,7 +1,31 @@
-@import "@fontsource/alegreya-sans/latin-400.css";
-@import "@fontsource/alegreya-sans/latin-400-italic.css";
-@import "@fontsource/alegreya-sans/latin-500.css";
-@import "@fontsource/alegreya-sans/latin-700.css";
+/*!
+ * Alegreya Sans
+ * Copyright 2013 The Alegreya Sans Project Authors (https://github.com/huertatipografica/Alegreya-Sans)
+ * SIL Open Font License, Version 1.1: https://openfontlicense.org
+ */
+@font-face {
+  font-family: "Alegreya Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("@fontsource/alegreya-sans/files/alegreya-sans-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Alegreya Sans";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("@fontsource/alegreya-sans/files/alegreya-sans-latin-400-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Alegreya Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("@fontsource/alegreya-sans/files/alegreya-sans-latin-700-normal.woff2") format("woff2");
+}
 
 :root {
   --bottle: #04100f;
@@ -19,6 +43,7 @@ body {
   color: var(--ink);
   font-family: "Alegreya Sans", "Gill Sans", sans-serif;
   overscroll-behavior: none;
+  -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -32,6 +57,12 @@ body {
   cursor: none;
   outline: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* A mat round the case while the keyboard has hold of it. */
+:root[data-hand="keys"] #case:focus {
+  outline: 2px solid var(--paper-lit);
+  outline-offset: -9px;
 }
 
 #case[data-mode="over"] {
@@ -72,22 +103,40 @@ body {
   transition: opacity 1.4s ease;
 }
 
+/* Its height is set from script, to the face in view. */
 .faces {
   position: relative;
+  overflow: clip;
+  transition: height 0.3s ease;
 }
 
 .about,
 .specimen {
-  transition: opacity 0.35s ease;
+  transition: opacity 0.3s ease;
 }
 
-/* Only the face in view gives the card its height. */
+/* One face leaves before the next arrives, so two texts never share the paper. */
+.placard[data-turning] :is(.about, .specimen) {
+  opacity: 0;
+  transition-duration: 0.14s;
+}
+
 .placard[data-view="about"] .specimen,
 .placard[data-view="specimen"] .about {
   position: absolute;
   inset: 0 0 auto;
   opacity: 0;
   pointer-events: none;
+  transition: none;
+}
+
+/* Heard, not seen. */
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 h1,
@@ -113,10 +162,24 @@ h2 {
   margin-bottom: 7px;
 }
 
+.note {
+  margin-bottom: 9px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgb(10 21 19 / 0.28);
+}
+
+/* Only the directions that suit the hand in use. */
 .how {
+  display: none;
   margin-top: 8px;
   font-size: 0.9em;
   line-height: 1.4;
+}
+
+:root[data-hand="mouse"] .how[data-for="mouse"],
+:root[data-hand="touch"] .how[data-for="touch"],
+:root[data-hand="keys"] .how[data-for="keys"] {
+  display: block;
 }
 
 .controls {
@@ -125,9 +188,11 @@ h2 {
   margin: 0.84em -1.16em 0;
   padding: 0.65em 1.16em 0;
   border-top: 1px solid rgb(10 21 19 / 0.28);
+  transition: border-color 0.3s ease;
 }
 
-.controls[hidden] {
+.controls[hidden],
+#about {
   display: none;
 }
 
@@ -138,7 +203,7 @@ button {
   background: none;
   color: inherit;
   font:
-    500 0.9em / 1.3 "Alegreya Sans",
+    400 0.93em / 1.3 "Alegreya Sans",
     "Gill Sans",
     sans-serif;
   white-space: nowrap;
@@ -157,50 +222,93 @@ button:focus-visible {
   outline-offset: 3px;
 }
 
-@media (max-width: 640px) {
+/* Small screens: SMALL in placard.ts holds the same query. */
+@media (max-width: 640px), (max-height: 480px) {
   .placard {
-    left: 14px;
-    right: 14px;
+    left: max(14px, env(safe-area-inset-left));
     bottom: max(14px, env(safe-area-inset-bottom));
-    width: auto;
-    padding: 12px 16px 8px;
+    box-sizing: border-box;
+    width: min(100vw - 28px, 25em);
+    padding: 0 16px;
+  }
+
+  .about,
+  .specimen {
+    padding: 11px 0 12px;
+  }
+
+  /* The name runs into the text, as it would on a small printed label. */
+  h1 {
+    float: left;
+    margin: 0 0.45em 0 0;
+    font-size: 1em;
+    line-height: inherit;
+    letter-spacing: 0;
+  }
+
+  h2 {
+    margin-bottom: 3px;
+    font-size: 1.3em;
+  }
+
+  .specimen p {
+    display: inline;
+  }
+
+  .drawn::after {
+    content: ". ";
+  }
+
+  .how {
+    margin-top: 5px;
+    font-size: 0.94em;
+  }
+
+  .placard[data-part="second"] .how {
+    margin-top: 0;
   }
 
   .controls {
-    margin: 10px -16px 0;
-    padding: 6px 16px 0;
-    gap: 22px;
+    gap: clamp(12px, 4.8vw, 22px);
+    margin: 0 -16px;
+    padding: 0 16px;
   }
 
   button {
-    padding: 8px 0;
+    padding: 12px 0;
   }
 
-  /* Once someone has drawn, the case needs the room more than the words do. */
-  .placard[data-settled="true"] .faces {
-    display: none;
-  }
-
-  .placard[data-settled="true"] .controls {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-  }
-
-  .placard[data-settled="true"][data-view="specimen"] .faces {
+  #about {
     display: block;
-    padding-bottom: 6px;
+    margin-left: auto;
   }
 
-  .placard[data-settled="true"][data-view="specimen"] .about {
+  .placard[data-part="first"] .about .how[data-for],
+  .placard[data-part="second"] :is(h1, .what),
+  .placard[data-part="first"]:not([data-used]) .controls {
     display: none;
+  }
+
+  .placard[data-part="none"][data-view="about"] {
+    .about {
+      display: none;
+    }
+
+    .controls {
+      border-top-color: transparent;
+    }
+  }
+}
+
+/* A phone on its side has less height to give, so the card is narrower. */
+@media (max-height: 480px) {
+  .placard {
+    width: min(100vw - 28px, 22em);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .placard,
-  .about,
-  .specimen {
+  .faces {
     transition: none;
   }
 }

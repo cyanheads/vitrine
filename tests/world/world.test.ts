@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Received } from '../../src/light/scene.ts';
 import type { Creature } from '../../src/world/creature.ts';
+import { packCase, unpackCase } from '../../src/world/link.ts';
 import type { Point } from '../../src/world/stroke.ts';
 import { World, type WorldEvent } from '../../src/world/world.ts';
 import { heart, line, ring, spiral, wave } from '../drawings.ts';
 
 const VIEW = { width: 1265, height: 790 };
+/** A phone held upright, and on its side. */
+const TALL = { width: 500, height: 1082 };
+const WIDE = { width: 1082, height: 500 };
+const FINGER = { glass: 18, star: 34 };
 const BRIGHT: Received = { get: () => 0.08 };
 const DARK: Received = new Map();
 const FRAME = 1 / 60;
@@ -26,7 +31,23 @@ function run(world: World, seconds: number, light: Received = BRIGHT): WorldEven
   return events;
 }
 
-const newCase = () => new World(VIEW, { calm: false });
+const newCase = (view = VIEW) => new World(view, { calm: false });
+
+/** Every node of every piece in the case. */
+function nodesOf(world: World): { x: number; y: number }[] {
+  return world.moment(FRAME).bodies.flatMap((b) =>
+    Array.from({ length: b.count }, (_, i) => ({
+      x: b.nodes[i * 4] as number,
+      y: b.nodes[i * 4 + 1] as number,
+    })),
+  );
+}
+
+function extent(values: readonly number[]): { from: number; to: number; middle: number } {
+  const from = Math.min(...values);
+  const to = Math.max(...values);
+  return { from, to, middle: (from + to) / 2 };
+}
 
 describe('a drawn line', () => {
   it('is molten, then cools, then wakes', () => {
@@ -95,7 +116,9 @@ describe('living in the case', () => {
     const world = newCase();
     draw(world, wave(300, 300, 400, 80, 1));
     expect(run(world, 12, DARK).filter((e) => e.type === 'note')).toHaveLength(0);
-    expect(run(world, 12, BRIGHT).filter((e) => e.type === 'note').length).toBeGreaterThan(3);
+    const notes = run(world, 12, BRIGHT).filter((e) => e.type === 'note');
+    expect(notes.length).toBeGreaterThan(3);
+    expect(notes.some((e) => e.played)).toBe(false);
   });
 
   it('keeps its own light when a piece before it breaks or leaves', () => {
@@ -133,6 +156,8 @@ describe('breaking', () => {
     expect(lens.phase).toBe('broken');
     expect(lens.bodies.length).toBeGreaterThan(4);
     const events = run(world, 9);
+    // The blow lands between frames, and still has to be heard.
+    expect(events[0]).toEqual({ type: 'shatter', creature: lens });
     expect(events.filter((e) => e.type === 'mend')).toHaveLength(1);
     expect(lens.phase).toBe('awake');
     expect(lens.bodies).toHaveLength(1);
@@ -166,6 +191,256 @@ describe('the title', () => {
     expect(world.writing).toBe(false);
     expect(world.creatures).toHaveLength(10);
   });
+
+  it('keeps every letter itself when one is broken and the case is resized', () => {
+    const world = newCase();
+    world.writeTitle();
+    run(world, 9);
+    const names = world.creatures.map((c) => c.name);
+    const { x, y } = (world.creatures[2] as Creature).perch;
+    expect(world.strike(x, y)).toBe(true);
+    world.resize({ width: VIEW.width * 0.8, height: VIEW.height * 1.1 });
+    expect(world.creatures.map((c) => c.name)).toEqual(names);
+  });
+});
+
+describe('the star', () => {
+  it('belongs to the visitor from their first move, and the title writes on without it', () => {
+    const world = newCase();
+    world.writeTitle();
+    run(world, 1.5);
+    world.pointTo(1100, 700);
+    run(world, 1);
+    expect(world.writing).toBe(true);
+    expect(Math.hypot(world.star.x - 1100, world.star.y - 700)).toBeLessThan(5);
+    // Glass is still being poured, but not out of the star, so it burns at full strength.
+    expect(world.star.power).toBeGreaterThan(0.6);
+    run(world, 6);
+    expect(world.writing).toBe(false);
+    expect(world.creatures).toHaveLength(10);
+    expect(Math.hypot(world.star.x - 1100, world.star.y - 700)).toBeLessThan(5);
+  });
+
+  it('plays a piece in the order it was drawn when it is run along it', () => {
+    const world = newCase();
+    // Rising from left to right, so its tune rises too.
+    const rod = draw(world, line(300, 500, 900, 200));
+    run(world, 3);
+    /** Send the star to a place along the rod, wherever it has swum to. */
+    const follow = (u: number) => {
+      const { nodes, count } = rod.bodies[0] as (typeof rod.bodies)[number];
+      const i = Math.round(u * (count - 1)) * 4;
+      world.pointTo(nodes[i] as number, nodes[i + 1] as number);
+    };
+    follow(0);
+    run(world, 1, DARK);
+    const heard: number[] = [];
+    for (let i = 0; i <= 120; i++) {
+      follow(i / 120);
+      for (const e of world.update(FRAME, DARK)) {
+        if (e.type !== 'note') continue;
+        expect(e.played).toBe(true);
+        heard.push(e.step);
+      }
+    }
+    expect(heard.length).toBeGreaterThan(4);
+    expect(heard).toEqual([...heard].sort((a, b) => a - b));
+    expect(rod.glow).toBeGreaterThan(0);
+  });
+
+  it('leaves a piece to its own song while it rests on it', () => {
+    const world = newCase();
+    const rod = draw(world, line(300, 400, 900, 400));
+    run(world, 3);
+    world.pointTo(rod.x, rod.y);
+    run(world, 1, DARK);
+    expect(run(world, 5, DARK).filter((e) => e.type === 'note')).toHaveLength(0);
+  });
+
+  it('is picked up by a finger, and a tap on it is still a pearl', () => {
+    const world = newCase();
+    world.writeTitle();
+    run(world, 9);
+    world.star.place(632, 700);
+    expect(world.press(640, 708, FINGER)).toBe('carry');
+    for (let i = 1; i <= 30; i++) {
+      world.drag(640 + i * 6, 708);
+      world.update(FRAME, BRIGHT);
+    }
+    expect(world.lift()).toBeNull();
+    expect(world.star.x).toBeGreaterThan(780);
+    // Carrying the light past the title leaves it waiting to be read.
+    expect(world.opening).toBe(true);
+    expect(world.creatures).toHaveLength(10);
+
+    world.press(world.star.x, world.star.y, FINGER);
+    expect(world.lift()?.outline.form).toBe('pearl');
+  });
+
+  it('visits each piece in turn and stays with it until it is steered away', () => {
+    const world = newCase();
+    const rod = draw(world, wave(200, 300, 400, 60, 1.5));
+    const disc = draw(world, ring(900, 500, 80));
+    run(world, 3);
+    expect(world.visitNext()).toBe(rod);
+    run(world, 6);
+    expect(world.creatureAt(world.star.x, world.star.y)).toBe(rod);
+    expect(world.visitNext()).toBe(disc);
+    run(world, 6);
+    expect(world.creatureAt(world.star.x, world.star.y)).toBe(disc);
+    expect(world.visitNext()).toBe(rod);
+    world.steer(0, -40);
+    const left = { ...world.star.goal };
+    run(world, 3);
+    expect(world.star.goal).toEqual(left);
+  });
+
+  it('has nothing to visit in an empty case', () => {
+    expect(newCase().visitNext()).toBeNull();
+  });
+});
+
+describe('a case of another size', () => {
+  it('sets a waiting title again, centred and whole', () => {
+    const world = newCase(TALL);
+    world.writeTitle();
+    run(world, 9);
+    for (const view of [WIDE, TALL, VIEW]) {
+      world.resize(view);
+      const x = extent(nodesOf(world).map((n) => n.x));
+      const y = extent(nodesOf(world).map((n) => n.y));
+      expect(x.from).toBeGreaterThan(0);
+      expect(x.to).toBeLessThan(view.width);
+      expect(Math.abs(x.middle - view.width / 2)).toBeLessThan(view.width * 0.03);
+      expect(y.from).toBeGreaterThan(0);
+      expect(y.to).toBeLessThan(view.height);
+    }
+    expect(world.creatures).toHaveLength(10);
+    expect(world.opening).toBe(true);
+  });
+
+  it('goes on writing a title in the new place', () => {
+    const turned = newCase(TALL);
+    turned.writeTitle();
+    run(turned, 1.6);
+    expect(turned.trail).not.toBeNull();
+    turned.resize(WIDE);
+    run(turned, 9);
+    const straight = newCase(WIDE);
+    straight.writeTitle();
+    run(straight, 10);
+    const names = (world: World) => world.creatures.map((c) => c.name);
+    expect(names(turned)).toEqual(names(straight));
+    expect(extent(nodesOf(turned).map((n) => n.x)).middle).toBeCloseTo(
+      extent(nodesOf(straight).map((n) => n.x)).middle,
+      0,
+    );
+  });
+
+  it('keeps every drawing, whole or broken, inside and itself', () => {
+    const world = newCase(TALL);
+    draw(world, ring(120, 90, 60));
+    draw(world, wave(60, 980, 380, 30, 1.5));
+    const disc = draw(world, ring(380, 520, 70));
+    draw(world, [{ x: 480, y: 1060 }]);
+    run(world, 3);
+    world.strike(disc.x, disc.y);
+    const before = world.creatures.map((c) => c.name);
+    world.resize(WIDE);
+    expect(world.creatures.map((c) => c.name)).toEqual(before);
+    for (const c of world.creatures) {
+      const room = Math.min(c.reach, WIDE.height / 2);
+      expect(c.x).toBeGreaterThanOrEqual(room);
+      expect(c.x).toBeLessThanOrEqual(WIDE.width - room);
+      expect(c.y).toBeGreaterThanOrEqual(room);
+      expect(c.y).toBeLessThanOrEqual(WIDE.height - room);
+    }
+    run(world, 9);
+    expect(disc.phase).toBe('awake');
+    expect(Math.hypot(disc.x, disc.y)).toBeLessThan(1200);
+  });
+
+  it('does not interrupt a line when only the quality has changed', () => {
+    const world = newCase();
+    world.press(300, 300);
+    world.drag(400, 320);
+    world.resize({ ...VIEW });
+    expect(world.trail?.points).toHaveLength(2);
+    world.drag(500, 300);
+    expect(world.lift()?.outline.form).toBe('rod');
+  });
+
+  it('opens a link from a larger screen with nothing left outside', () => {
+    const desk = newCase();
+    draw(desk, ring(120, 400, 60));
+    draw(desk, heart(1150, 160, 60));
+    draw(desk, [{ x: 640, y: 740 }]);
+    const link = packCase(desk.kept(), VIEW);
+    const phone = newCase(TALL);
+    phone.fill(unpackCase(link, TALL) ?? []);
+    expect(phone.creatures.map((c) => c.name)).toEqual(desk.creatures.map((c) => c.name));
+    for (const { x } of nodesOf(phone)) {
+      expect(x).toBeGreaterThan(0);
+      expect(x).toBeLessThan(TALL.width);
+    }
+  });
+});
+
+it('treats a card that spans the case as its floor', () => {
+  const world = newCase(TALL);
+  world.keepOut = { x: 18, y: 860, width: 464, height: 200 };
+  const disc = draw(world, ring(250, 780, 60));
+  world.star.claimed = false;
+  let lowestStar = 0;
+  let lowestDisc = 0;
+  // Long enough for the star, left alone, to wander the whole height of the case.
+  for (let i = 0; i < 90; i++) {
+    run(world, 1);
+    lowestStar = Math.max(lowestStar, world.star.y);
+    lowestDisc = Math.max(lowestDisc, disc.y);
+  }
+  expect(lowestStar).toBeGreaterThan(600);
+  expect(lowestStar).toBeLessThan(860);
+  expect(lowestDisc).toBeLessThan(860);
+});
+
+describe('a calm case', () => {
+  it('has the title at once, hot, with nothing crossing the case', () => {
+    const world = new World(VIEW, { calm: true });
+    world.writeTitle();
+    expect(world.writing).toBe(false);
+    expect(world.creatures).toHaveLength(10);
+    expect(Math.min(...world.creatures.map((c) => c.maxHeat))).toBeGreaterThan(0.6);
+    const { x, y } = world.star;
+    run(world, 3);
+    expect(world.star).toMatchObject({ x, y });
+    expect(world.star.power).toBeGreaterThan(0.9);
+  });
+
+  it('can be asked for while the title is being written, and undone', () => {
+    const world = newCase();
+    world.writeTitle();
+    run(world, 2);
+    world.setCalm(true);
+    expect(world.writing).toBe(false);
+    expect(world.creatures.every((c) => c.phase === 'held')).toBe(true);
+
+    /** Distance a rod swims in ten seconds. */
+    const swum = (calm: boolean) => {
+      const other = newCase();
+      other.setCalm(true);
+      other.setCalm(calm);
+      const rod = draw(other, wave(300, 380, 400, 40, 1.5));
+      run(other, 3);
+      let far = 0;
+      for (let i = 0; i < 600; i++) {
+        other.update(FRAME, BRIGHT);
+        far += Math.hypot(rod.vx, rod.vy) * FRAME;
+      }
+      return far;
+    };
+    expect(swum(true)).toBeLessThan(swum(false) * 0.7);
+  });
 });
 
 describe('holding a piece', () => {
@@ -193,6 +468,21 @@ describe('holding a piece', () => {
 
   it('throws it out of the case', () => {
     expect(carry(900).world.creatures).toHaveLength(0);
+  });
+
+  it('puts it out when it is let go at the very edge, however slowly it got there', () => {
+    const world = newCase();
+    const disc = draw(world, ring(1000, 400, 60));
+    run(world, 3);
+    world.press(disc.x, disc.y);
+    for (let i = 0; i < 300; i++) {
+      world.steer(2, 0);
+      world.update(FRAME, BRIGHT);
+    }
+    run(world, 1);
+    world.lift();
+    run(world, 8);
+    expect(world.creatures).toHaveLength(0);
   });
 });
 

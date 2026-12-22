@@ -13,8 +13,8 @@ const SHARD_NODES = 6;
 const KERF = 0.8;
 
 export class Shard {
-  readonly homeX: number;
-  readonly homeY: number;
+  private homeX: number;
+  private homeY: number;
   x: number;
   y: number;
   angle = 0;
@@ -61,6 +61,15 @@ export class Shard {
     this.x += this.vx * dt;
     this.y += this.vy * dt;
     this.angle += this.spin * dt;
+    this.pose();
+  }
+
+  /** Carry the piece, and the place it will return to, by an offset. */
+  moveBy(dx: number, dy: number): void {
+    this.homeX += dx;
+    this.homeY += dy;
+    this.x += dx;
+    this.y += dy;
     this.pose();
   }
 

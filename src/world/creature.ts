@@ -231,6 +231,26 @@ export class Creature {
     };
   }
 
+  /** A place on its glass, as near its middle as there is. */
+  get perch(): Point {
+    const { x, y } = this;
+    if (this.phase === 'broken' || this.distance(x, y) < 0) return { x, y };
+    const i = this.nearestNode(x, y);
+    return { x: this.pos[i * 2] as number, y: this.pos[i * 2 + 1] as number };
+  }
+
+  /** Carry it, whole or in pieces, by an offset. */
+  moveBy(dx: number, dy: number): void {
+    this.x += dx;
+    this.y += dy;
+    for (let i = 0; i < this.count; i++) {
+      this.pos[i * 2] = (this.pos[i * 2] as number) + dx;
+      this.pos[i * 2 + 1] = (this.pos[i * 2 + 1] as number) + dy;
+    }
+    for (const shard of this.shards) shard.moveBy(dx, dy);
+    this.present();
+  }
+
   /** Let a held creature go; it stirs after `delay` seconds. */
   release(delay: number): void {
     if (this.phase !== 'held') return;
@@ -302,6 +322,14 @@ export class Creature {
       }
     }
     return best;
+  }
+
+  /** The step of its phrase that sits nearest a point on it. Never a rest. */
+  stepAt(px: number, py: number): number {
+    const u = this.nearestNode(px, py) / (this.closed ? this.count : this.count - 1);
+    // Notes come first in a phrase, then the breath before it repeats.
+    const notes = this.voice.phrase.filter((note) => note !== null).length;
+    return Math.round(u * (notes - 1));
   }
 
   /** Draw a node toward a point, as when held by the pointer. */
@@ -386,7 +414,8 @@ export class Creature {
 
     if (this.phase === 'cooling' && this.age > COOL_SECONDS * 1.35) {
       this.phase = 'awake';
-      this.shiver = 1;
+      // Waking with a tremble is the one fast shake here; a calm case skips it.
+      this.shiver = calm < 1 ? 0 : 1;
       news = 'wake';
     }
     if (this.phase === 'awake') this.wake += (1 - this.wake) * (1 - Math.exp(-dt / 1.4));

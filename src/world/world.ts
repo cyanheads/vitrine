@@ -10,11 +10,18 @@ import { noteColour } from '../light/spectrum.ts';
 import { Creature, type Urge } from './creature.ts';
 import type { Kept } from './link.ts';
 import { refine } from './spline.ts';
+import { Star } from './star.ts';
 import { MAX_STROKE_LENGTH, type Outline, type Point, resample, shapeStroke } from './stroke.ts';
 import { setTitle, type Title } from './title.ts';
 
 export type WorldEvent =
-  | { readonly type: 'note'; readonly creature: Creature; readonly step: number }
+  | {
+      readonly type: 'note';
+      readonly creature: Creature;
+      readonly step: number;
+      /** The star played it, rather than the creature singing by itself. */
+      readonly played: boolean;
+    }
   | { readonly type: 'wake'; readonly creature: Creature }
   | { readonly type: 'mend'; readonly creature: Creature }
   | { readonly type: 'shatter'; readonly creature: Creature }
@@ -25,37 +32,62 @@ interface Trail {
   length: number;
 }
 
+/** How near a press must come to take hold of something, in world units. */
+export interface Grip {
+  readonly glass: number;
+  /** Within this of the star, a press picks up the star itself. */
+  readonly star: number;
+}
+
+/** Share of the usual pace kept for someone who has asked for less motion. */
+const CALM_PACE = 0.45;
 const MAX_CREATURES = 20;
 /** Seconds per grid beat: 66 bpm in eighths. */
 const GRID_SECONDS = 60 / 66 / 2;
 const TRAIL_DENSE = 160;
 const WALL = 70;
-const STAR_IDLE_SECONDS = 7;
 const TITLE_HOLD_SECONDS = 16;
 const PEN_SPEED = 780;
-const GRAB_SLACK = 7;
+/** A cursor points exactly, and always has the star already. */
+export const CURSOR_GRIP: Grip = { glass: 7, star: 0 };
+/** Moving less than this with the star in hand counts as a tap. */
+const TAP_UNITS = 16;
+/** Glass this near the star's centre is touched by it. */
+const TOUCH_UNITS = 5;
+/** Slower than this, in units a second, the star is resting on a piece, not playing it. */
+const TOUCH_SPEED = 40;
+/** Shortest time between two notes played by touch. */
+const TOUCH_GAP_SECONDS = 0.1;
+/** How long a piece that has been played waits before it takes up its own song. */
+const PLAYED_SECONDS = 1;
+/** Clear space kept round a piece that is put somewhere. */
+const BERTH = 12;
 
 export class World {
   readonly creatures: Creature[] = [];
-  readonly star = { x: 0, y: 0, power: 0 };
-  readonly aim = { x: 1, y: 0 };
-  focus = 0;
+  readonly star: Star;
   timeS = 0;
   beat = 0;
   trail: Trail | null = null;
   view: View;
-  /** A rectangle creatures steer around: where the card covers the case. */
+  /** A rectangle creatures steer around: where the card covers the case. If it
+   * spans the case, its top is as good as the floor. */
   keepOut: { x: number; y: number; width: number; height: number } | null = null;
 
-  private readonly calm: number;
-  private readonly events: WorldEvent[] = [];
+  /** How fast the case moves by itself: 1, or `CALM_PACE`. */
+  private calm: number;
+  /** What has happened since the last update returned, a blow between frames included. */
+  private events: WorldEvent[] = [];
   private readonly trailNodes = new Float32Array(TRAIL_DENSE * 4);
   private readonly trailChain = new Float32Array(TRAIL_DENSE * 4);
-  private goal = { x: 0, y: 0 };
-  private starV = { x: 0, y: 0 };
-  private idleFor = 0;
-  private focusGoal = 0;
   private held: { creature: Creature; node: number; x: number; y: number } | null = null;
+  /** The star itself in hand: where it was picked up, and whether it has been moved. */
+  private carried: { readonly from: Point; moved: boolean } | null = null;
+  /** The piece the star stays with until it is steered away. */
+  private visiting: Creature | null = null;
+  /** The part of a piece the star is on, so each part answers once. */
+  private touched: { readonly creature: Creature; readonly step: number } | null = null;
+  private played: { readonly creature: Creature; readonly atS: number } | null = null;
   private script: { title: Title; stroke: number; at: number; pause: number } | null = null;
   private titleHeldFor = 0;
   private lastClinkS = 0;
@@ -66,47 +98,98 @@ export class World {
 
   constructor(view: View, options: { calm: boolean }) {
     this.view = view;
-    this.calm = options.calm ? 0.45 : 1;
-    this.star.x = this.goal.x = view.width * 0.08;
-    this.star.y = this.goal.y = view.height * 0.3;
+    this.calm = options.calm ? CALM_PACE : 1;
+    this.star = new Star(view.width * 0.08, view.height * 0.3);
   }
 
-  /** Recentre on a resize so nothing is stranded outside the new frame. */
+  /**
+   * Fit everything into a case of another size. A finished drawing keeps its
+   * shape and its share of the case; a title still waiting is set again.
+   */
   resize(view: View): void {
+    const { width, height } = this.view;
+    if (view.width === width && view.height === height) return;
+    // A line in progress is finished where it is; nothing drawn is lost.
+    this.carried = null;
+    this.lift();
     this.view = view;
+    // The card has moved too, and will be measured again.
+    this.keepOut = null;
+    const sx = view.width / width;
+    const sy = view.height / height;
+    this.star.rescale(sx, sy);
+    this.resetTitle();
+    for (const c of this.creatures) {
+      if (c.leaving) c.moveBy(c.x * (sx - 1), c.y * (sy - 1));
+      else if (c.phase !== 'held') this.put(c, c.x * sx, c.y * sy);
+    }
+  }
+
+  /** Slow everything that moves by itself, or stop slowing it. */
+  setCalm(calm: boolean): void {
+    this.calm = calm ? CALM_PACE : 1;
+    if (calm) this.finishTitle();
   }
 
   // Intent ------------------------------------------------------------------
 
   /** Write the title in molten glass, then let it wake when touched or in time. */
   writeTitle(): void {
-    const title = setTitle(this.view.width, this.view.height);
-    const { strokes, girth } = title;
+    const { width, height } = this.view;
+    const title = setTitle(width, height);
+    this.script = { title, stroke: 0, at: 0, pause: 0.7 };
     if (this.calm < 1) {
-      for (const stroke of strokes) this.lay(shapeStroke(stroke, girth), 'held', () => 0.35);
+      // No pen crossing the case: the word is there at once, hot, and cools in place.
+      this.finishTitle();
+      this.star.place(width * 0.6, height * 0.24);
       return;
     }
-    this.script = { title, stroke: 0, at: 0, pause: 0.7 };
-    const first = strokes[0]?.[0];
-    if (first) this.goal = { x: first.x - 120, y: first.y - 60 };
+    const first = title.strokes[0]?.[0];
+    if (first) this.star.sendTo(first.x - 120, first.y - 60);
   }
 
+  /** Send the star somewhere. From the first time on, it is the visitor's. */
   pointTo(x: number, y: number): void {
-    if (this.script) return;
-    this.goal = { x, y };
-    this.idleFor = 0;
+    this.star.claimed = true;
+    this.visiting = null;
+    this.star.sendTo(x, y);
+  }
+
+  /** Push the star by a step, inside the case, with whatever is in hand. */
+  steer(dx: number, dy: number): void {
+    const { width, height } = this.view;
+    const { goal } = this.star;
+    this.drag(
+      Math.min(width, Math.max(0, goal.x + dx)),
+      Math.min(height, Math.max(0, goal.y + dy)),
+    );
+  }
+
+  /** Send the star to the next piece and keep it there. Returns the piece, if there is one. */
+  visitNext(): Creature | null {
+    this.wakeTitle();
+    const here = this.visiting ?? this.creatureAt(this.star.goal.x, this.star.goal.y);
+    const all = this.creatures.filter((c) => !c.leaving);
+    const next = all[((here ? all.indexOf(here) : -1) + 1) % all.length] ?? null;
+    if (next) this.pointTo(next.x, next.y);
+    this.visiting = next;
+    return next;
+  }
+
+  /** Put whatever is still being written in the case, waiting with the rest. */
+  private finishTitle(): void {
+    if (!this.script) return;
+    const { title, stroke } = this.script;
+    this.trail = null;
+    this.script = null;
+    for (const rest of title.strokes.slice(stroke)) {
+      this.lay(shapeStroke(rest, title.girth), 'held', () => 0.9);
+    }
   }
 
   /** Skip whatever is still being written and set the title loose. */
   private wakeTitle(): void {
-    if (this.script) {
-      const { title, stroke } = this.script;
-      this.trail = null;
-      this.script = null;
-      for (const rest of title.strokes.slice(stroke)) {
-        this.lay(shapeStroke(rest, title.girth), 'held', () => 0.8);
-      }
-    }
+    this.finishTitle();
     this.creatures
       .filter((c) => c.phase === 'held')
       .forEach((c, i) => {
@@ -114,11 +197,44 @@ export class World {
       });
   }
 
-  /** Press: take hold of glass if there is some here, otherwise start a line. */
-  press(x: number, y: number): 'hold' | 'draw' {
+  /** Set a waiting title again at the case's present size, as far as it has got. */
+  private resetTitle(): void {
+    const waiting = this.creatures.filter((c) => c.phase === 'held');
+    if (!this.script && waiting.length === 0) return;
+    const title = setTitle(this.view.width, this.view.height);
+    waiting.forEach((letter, i) => {
+      const stroke = title.strokes[i] as readonly Point[];
+      const { maxHeat } = letter;
+      const again = this.blow(shapeStroke(stroke, title.girth), 'held', () => maxHeat);
+      this.creatures[this.creatures.indexOf(letter)] = again;
+    });
+    if (!this.script) return;
+    const was = this.script.title;
+    const grown = title.scale / was.scale;
+    if (this.trail) {
+      for (const p of this.trail.points) {
+        p.x = title.origin.x + (p.x - was.origin.x) * grown;
+        p.y = title.origin.y + (p.y - was.origin.y) * grown;
+      }
+      this.trail.length *= grown;
+    }
+    this.script.title = title;
+  }
+
+  /**
+   * Press: take hold of the glass here, or of the star if the grip reaches it,
+   * otherwise start a line.
+   */
+  press(x: number, y: number, grip: Grip = CURSOR_GRIP): 'hold' | 'carry' | 'draw' {
+    const onStar = Math.hypot(x - this.star.x, y - this.star.y) < grip.star;
+    if (onStar && !this.creatureAt(x, y, grip.glass)) {
+      this.pointTo(x, y);
+      this.carried = { from: { x, y }, moved: false };
+      return 'carry';
+    }
     this.wakeTitle();
     this.pointTo(x, y);
-    const creature = this.creatureAt(x, y);
+    const creature = this.creatureAt(x, y, grip.glass);
     if (creature) {
       this.held = { creature, node: creature.nearestNode(x, y), x, y };
       return 'hold';
@@ -132,46 +248,64 @@ export class World {
     if (this.held) {
       this.held.x = x;
       this.held.y = y;
-      return;
+    } else if (this.carried) {
+      const { from } = this.carried;
+      if (Math.hypot(x - from.x, y - from.y) > TAP_UNITS) this.carried.moved = true;
+    } else if (this.trail && !this.script) {
+      this.extend(this.trail, x, y);
     }
-    if (this.trail) this.extend(this.trail, x, y);
   }
 
   /** Let go. Returns the creature a finished line became. */
   lift(): Creature | null {
     if (this.held) {
-      const { creature } = this.held;
+      const { creature, x, y } = this.held;
       this.held = null;
+      const { width, height } = this.view;
       const speed = Math.hypot(creature.vx, creature.vy);
       const outward =
-        (creature.vx < 0 && creature.x < this.view.width * 0.3) ||
-        (creature.vx > 0 && creature.x > this.view.width * 0.7) ||
-        (creature.vy < 0 && creature.y < this.view.height * 0.3) ||
-        (creature.vy > 0 && creature.y > this.view.height * 0.7);
-      if (speed > 420 && outward) creature.leaving = true;
+        (creature.vx < 0 && creature.x < width * 0.3) ||
+        (creature.vx > 0 && creature.x > width * 0.7) ||
+        (creature.vy < 0 && creature.y < height * 0.3) ||
+        (creature.vy > 0 && creature.y > height * 0.7);
+      const past = x < 1 || y < 1 || x > width - 1 || y > height - 1;
+      if (past || (speed > 420 && outward)) creature.leaving = true;
       return null;
     }
-    const { trail } = this;
+    if (this.carried) {
+      const { from, moved } = this.carried;
+      this.carried = null;
+      if (moved) return null;
+      // A tap is a pearl, on the star as anywhere else.
+      this.wakeTitle();
+      this.trail = { points: [{ ...from, bornS: this.timeS }], length: 0 };
+    }
+    // The title's own line is not the visitor's to finish.
+    if (!this.trail || this.script) return null;
+    const { points } = this.trail;
     this.trail = null;
-    if (!trail) return null;
-    const born = trail.points.map((p) => p.bornS);
     const now = this.timeS;
-    return this.lay(shapeStroke(trail.points), 'cooling', (u) =>
-      this.trailHeat(now - (born[Math.round(u * (born.length - 1))] as number)),
+    return this.lay(shapeStroke(points), 'cooling', (u) =>
+      this.trailHeat(
+        now - (points[Math.round(u * (points.length - 1))] as { bornS: number }).bornS,
+      ),
     );
   }
 
-  /** Abandon a line without making anything of it. */
+  /** Abandon a line, or let go of what is in hand, without making anything of it. */
   cancel(): void {
-    this.trail = null;
+    if (!this.script) this.trail = null;
     this.held = null;
+    this.carried = null;
   }
 
   /** Break the glass at a point, if there is any. */
-  strike(x: number, y: number): boolean {
-    const creature = this.creatureAt(x, y);
+  strike(x: number, y: number, slack = CURSOR_GRIP.glass): boolean {
+    const creature = this.creatureAt(x, y, slack);
     if (!creature || this.creatures.filter((c) => c.phase === 'broken').length >= 3) return false;
     if (!creature.shatter({ x, y })) return false;
+    // A word with a broken letter is no longer a title waiting to be set again.
+    this.wakeTitle();
     this.held = null;
     this.events.push({ type: 'shatter', creature });
     return true;
@@ -179,7 +313,7 @@ export class World {
 
   /** Narrow (positive) or widen the star's light. */
   focusBy(amount: number): void {
-    this.focusGoal = Math.min(1, Math.max(0, this.focusGoal + amount));
+    this.star.narrow(amount);
   }
 
   /** Is the title still being written? */
@@ -196,9 +330,28 @@ export class World {
 
   /** Fill the case from a link, one piece after another, still hot. */
   fill(kept: readonly Kept[]): void {
-    kept.forEach(({ outline, drawnAt }, i) => {
-      this.lay(outline, 'held', () => 1, drawnAt).release(0.6 + i * 0.22);
+    const pieces = kept.map(({ outline, drawnAt }, i) => {
+      const piece = this.lay(outline, 'held', () => 1, drawnAt);
+      piece.release(0.6 + i * 0.22);
+      return piece;
     });
+    // Drawn in a larger case, some would open outside this one: bring them
+    // closer together, each still the size it was drawn.
+    const { width, height } = this.view;
+    const squeeze = (half: number, offsets: number[]) =>
+      Math.min(1, (half - WALL) / Math.max(1, ...offsets.map(Math.abs)));
+    const kx = squeeze(
+      width / 2,
+      pieces.map((c) => c.x - width / 2),
+    );
+    const ky = squeeze(
+      height / 2,
+      pieces.map((c) => c.y - height / 2),
+    );
+    for (const c of pieces) {
+      this.put(c, width / 2 + (c.x - width / 2) * kx, height / 2 + (c.y - height / 2) * ky);
+    }
+    this.star.sendTo(width * 0.5, height * 0.42);
   }
 
   /** True while the title is still being written or waiting to be touched. */
@@ -220,19 +373,44 @@ export class World {
     heatAt: (u: number) => number,
     drawnAt?: Date,
   ): Creature {
-    const creature = new Creature(outline, {
-      id: ++this.lastId,
-      phase,
-      heatAt,
-      ...(drawnAt ? { drawnAt } : {}),
-    });
+    const creature = this.blow(outline, phase, heatAt, drawnAt);
     this.creatures.push(creature);
     const staying = this.creatures.filter((c) => !c.leaving);
     if (staying.length > MAX_CREATURES) (staying[0] as Creature).leaving = true;
     return creature;
   }
 
-  creatureAt(x: number, y: number, slack = GRAB_SLACK): Creature | null {
+  /** Make a piece without putting it in the case. */
+  private blow(
+    outline: Outline,
+    phase: 'held' | 'cooling',
+    heatAt: (u: number) => number,
+    drawnAt?: Date,
+  ): Creature {
+    return new Creature(outline, {
+      id: ++this.lastId,
+      phase,
+      heatAt,
+      ...(drawnAt ? { drawnAt } : {}),
+    });
+  }
+
+  /** Centre a piece at a point, or as near as keeps the whole of it in the case. */
+  private put(c: Creature, x: number, y: number): void {
+    const within = (at: number, size: number) => {
+      const room = Math.min(c.reach + BERTH, size / 2);
+      return Math.min(size - room, Math.max(room, at));
+    };
+    c.moveBy(within(x, this.view.width) - c.x, within(y, this.floor) - c.y);
+  }
+
+  /** How far down the case is open. */
+  private get floor(): number {
+    const { keepOut, view } = this;
+    return keepOut && keepOut.width > view.width * 0.6 ? keepOut.y : view.height;
+  }
+
+  creatureAt(x: number, y: number, slack = CURSOR_GRIP.glass): Creature | null {
     let best: Creature | null = null;
     let bestD = slack;
     for (const c of this.creatures) {
@@ -247,27 +425,25 @@ export class World {
 
   // Time --------------------------------------------------------------------
 
-  /** Advance the world. `received` is keyed by creature id. */
+  /**
+   * Advance the world. `received` is keyed by creature id. Returns everything
+   * worth hearing since the last call.
+   */
   update(dt: number, received: Received): readonly WorldEvent[] {
-    this.events.length = 0;
     this.timeS += dt;
-    // The star pours itself into the glass it is laying, then recovers.
-    const drawing = this.trail !== null;
-    const power = drawing ? 0.16 : 1;
-    this.star.power += (power - this.star.power) * (1 - Math.exp(-dt / (drawing ? 0.12 : 0.9)));
     this.write(dt);
     this.moveStar(dt);
     this.shareLight(dt, received);
 
     const { creatures } = this;
+    const { velocity } = this.star;
     if (this.held) {
       const { creature, node, x, y } = this.held;
       creature.tug(node, x, y, dt);
     }
     for (const c of creatures) {
-      const stirred = Math.min(Math.hypot(this.starV.x, this.starV.y), 900);
-      if (stirred > 60 && this.held?.creature !== c) {
-        c.stir(this.star.x, this.star.y, this.starV.x * dt * 2.2, this.starV.y * dt * 2.2, 58);
+      if (Math.hypot(velocity.x, velocity.y) > 60 && this.held?.creature !== c) {
+        c.stir(this.star.x, this.star.y, velocity.x * dt * 2.2, velocity.y * dt * 2.2, 58);
       }
       const news = c.update(dt, this.urgeOf(c), this.calm);
       if (news) this.events.push({ type: news, creature: c });
@@ -286,7 +462,9 @@ export class World {
     const held = creatures.some((c) => c.phase === 'held');
     this.titleHeldFor = held && !this.script ? this.titleHeldFor + dt : 0;
     if (this.titleHeldFor > TITLE_HOLD_SECONDS) this.wakeTitle();
-    return this.events;
+    const { events } = this;
+    this.events = [];
+    return events;
   }
 
   /** The current state as the renderer wants it. */
@@ -297,8 +475,8 @@ export class World {
     return {
       bodies,
       star: this.star,
-      aim: this.aim,
-      focus: this.focus,
+      aim: this.star.aim,
+      focus: this.star.focus,
       timeS: this.timeS,
       dtS,
     };
@@ -310,14 +488,16 @@ export class World {
     if (script.pause > 0) {
       script.pause -= dt;
       const next = script.title.strokes[script.stroke]?.[0];
-      if (next) this.goal = { x: next.x, y: next.y };
+      if (next && !this.star.claimed) this.star.sendTo(next.x, next.y);
       return;
     }
     const stroke = script.title.strokes[script.stroke];
     if (!stroke) {
       this.script = null;
-      this.goal = { x: this.view.width * 0.5, y: this.view.height * 0.82 };
-      this.idleFor = STAR_IDLE_SECONDS - 1.5;
+      if (!this.star.claimed) {
+        this.star.sendTo(this.view.width * 0.5, this.floor * 0.82);
+        this.star.wanderIn(1.5);
+      }
       return;
     }
     if (!this.trail) {
@@ -344,7 +524,7 @@ export class World {
       budget -= span;
     }
     const tip = this.trail.points[this.trail.points.length - 1] as Point;
-    this.goal = { x: tip.x, y: tip.y };
+    if (!this.star.claimed) this.star.sendTo(tip.x, tip.y);
     if (script.at >= stroke.length - 1) {
       const { points } = this.trail;
       const now = this.timeS;
@@ -402,50 +582,63 @@ export class World {
   }
 
   private moveStar(dt: number): void {
-    this.idleFor += dt;
-    const { width, height } = this.view;
-    if (this.idleFor > STAR_IDLE_SECONDS && !this.script && !this.trail && !this.held) {
-      const t = this.timeS * 0.16 * this.calm;
-      const ease = Math.min(1, (this.idleFor - STAR_IDLE_SECONDS) / 4);
-      const x = width * (0.5 + 0.4 * Math.sin(t * 1.3 + 0.6));
-      const y = height * (0.52 + 0.4 * Math.sin(t * 1.9 + 2.2));
-      const k = ease * (1 - Math.exp(-dt * 0.9));
-      this.goal.x += (x - this.goal.x) * k;
-      this.goal.y += (y - this.goal.y) * k;
+    const { star, visiting, view } = this;
+    if (visiting) {
+      if (this.creatures.includes(visiting)) star.sendTo(visiting.perch.x, visiting.perch.y);
+      else this.visiting = null;
     }
-    const pull = 1 - Math.exp(-dt * (this.trail || this.script ? 40 : 15));
-    const dx = (this.goal.x - this.star.x) * pull;
-    const dy = (this.goal.y - this.star.y) * pull;
-    this.star.x += dx;
-    this.star.y += dy;
-    const blend = 1 - Math.exp(-dt * 18);
-    this.starV.x += (dx / dt - this.starV.x) * blend;
-    this.starV.y += (dy / dt - this.starV.y) * blend;
-
-    this.swingBeam(dt);
-    const target = this.focusGoal <= 0.001 ? 0 : 0.6 * 1500 ** this.focusGoal;
-    this.focus += (target - this.focus) * (1 - Math.exp(-dt * 7));
+    // A claimed star has left the title's pen; the glass runs on without it.
+    const drawing = this.trail !== null && !(this.script && star.claimed);
+    if (!drawing && !this.held && !this.carried && !this.writing) {
+      star.wander(dt, { width: view.width, height: this.floor }, this.timeS, this.calm);
+    }
+    const from = { x: star.x, y: star.y };
+    star.update(dt, drawing);
+    star.swing(dt, this.creatures);
+    if (drawing) this.touched = null;
+    else this.play(from);
   }
 
-  /** Turn the beam toward the nearest glass, or onward if there is none. */
-  private swingBeam(dt: number): void {
-    let want: number | null = null;
-    let nearest = Infinity;
-    for (const c of this.creatures) {
-      const d = Math.hypot(c.x - this.star.x, c.y - this.star.y) - c.reach;
-      if (d >= nearest) continue;
-      nearest = d;
-      want = Math.atan2(c.y - this.star.y, c.x - this.star.x);
+  /**
+   * Glass answers the star at once: drawn along a piece, it plays that piece's
+   * phrase note by note, in the order the line was drawn.
+   */
+  private play(from: Point): void {
+    const { star } = this;
+    const moving = Math.hypot(star.velocity.x, star.velocity.y) > TOUCH_SPEED;
+    const steps = Math.min(
+      16,
+      Math.max(1, Math.ceil(Math.hypot(star.x - from.x, star.y - from.y) / 14)),
+    );
+    // Look along the way it came, or a fast star would step over thin glass.
+    for (let k = 1; k <= steps; k++) {
+      const x = from.x + ((star.x - from.x) * k) / steps;
+      const y = from.y + ((star.y - from.y) * k) / steps;
+      const creature = this.creatureAt(x, y, TOUCH_UNITS);
+      if (!creature || creature.phase === 'cooling') {
+        this.touched = null;
+        continue;
+      }
+      const step = creature.stepAt(x, y);
+      if (this.touched?.creature === creature && this.touched.step === step) continue;
+      this.touched = { creature, step };
+      if (!moving || this.timeS - (this.played?.atS ?? -1) < TOUCH_GAP_SECONDS) continue;
+      this.played = { creature, atS: this.timeS };
+      // Its own song goes on from here.
+      creature.step = step;
+      // The star is on it, whatever the last count of light said.
+      creature.light = Math.max(creature.light, 0.6);
+      this.sound(creature, step, creature.light, true);
     }
-    if (want === null && Math.hypot(this.starV.x, this.starV.y) > 25) {
-      want = Math.atan2(this.starV.y, this.starV.x);
-    }
-    if (want === null) return;
-    const now = Math.atan2(this.aim.y, this.aim.x);
-    const turn = Math.atan2(Math.sin(want - now), Math.cos(want - now));
-    const angle = now + turn * (1 - Math.exp(-dt * 5));
-    this.aim.x = Math.cos(angle);
-    this.aim.y = Math.sin(angle);
+  }
+
+  /** Sound one step of a piece's phrase, unless it is a rest. */
+  private sound(c: Creature, step: number, strength: number, played: boolean): void {
+    const note = c.voice.phrase[step];
+    if (note === null || note === undefined) return;
+    const height = (c.voice.register + 1) / 3 + note / 24;
+    c.sing(c.voice.places[step] as number, strength, noteColour(height));
+    this.events.push({ type: 'note', creature: c, step: note, played });
   }
 
   private shareLight(dt: number, received: Received): void {
@@ -458,10 +651,11 @@ export class World {
   }
 
   private urgeOf(c: Creature): Urge {
-    const { width, height } = this.view;
+    const { width } = this.view;
+    const height = this.floor;
     if (c.leaving) {
       const dx = c.x - width / 2;
-      const dy = c.y - height / 2;
+      const dy = c.y - this.view.height / 2;
       const l = Math.max(Math.hypot(dx, dy), 1);
       return { x: dx / l, y: dy / l, strength: 3 };
     }
@@ -484,7 +678,7 @@ export class World {
     x += wall(c.x) - wall(width - c.x);
     y += wall(c.y) - wall(height - c.y);
 
-    if (this.keepOut) {
+    if (this.keepOut && height === this.view.height) {
       const k = this.keepOut;
       const nx = Math.min(Math.max(c.x, k.x), k.x + k.width);
       const ny = Math.min(Math.max(c.y, k.y), k.y + k.height);
@@ -553,12 +747,9 @@ export class World {
     const crowd = 1 + Math.floor(this.creatures.length / 5);
     for (const c of this.creatures) {
       if (c.phase !== 'awake' || (now + c.offset) % (c.voice.pace * crowd) !== 0) continue;
+      if (this.played?.creature === c && this.timeS - this.played.atS < PLAYED_SECONDS) continue;
       c.step = (c.step + 1) % c.voice.phrase.length;
-      const note = c.voice.phrase[c.step];
-      if (note === null || note === undefined || c.light < 0.05) continue;
-      const height = (c.voice.register + 1) / 3 + note / 24;
-      c.sing(c.voice.places[c.step] as number, 0.25 + 0.75 * c.light, noteColour(height));
-      this.events.push({ type: 'note', creature: c, step: note });
+      if (c.light >= 0.05) this.sound(c, c.step, 0.25 + 0.75 * c.light, false);
     }
   }
 }

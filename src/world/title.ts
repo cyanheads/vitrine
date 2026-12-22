@@ -122,16 +122,21 @@ export interface Title {
   readonly strokes: readonly (readonly Point[])[];
   /** Rod thickness that suits the size it is set at. */
   readonly girth: number;
+  /** Where the pen's own units start, and how large each one is. */
+  readonly origin: Point;
+  readonly scale: number;
 }
 
 /** The title, centred and scaled to a world of the given size. */
 export function setTitle(width: number, height: number): Title {
   const share = width < height ? 0.86 : 0.74;
   const scale = Math.min((width * share) / WIDTH, 1.5, (height * 0.34) / -TOP);
-  const originX = width / 2 - (LEFT + WIDTH / 2) * scale;
-  const originY = height * 0.47 - (TOP / 2) * scale;
+  const origin = {
+    x: width / 2 - (LEFT + WIDTH / 2) * scale,
+    y: height * 0.47 - (TOP / 2) * scale,
+  };
   const strokes = STROKES.map((pen) =>
-    flatten(pen).map((p) => ({ x: originX + p.x * scale, y: originY + p.y * scale })),
+    flatten(pen).map((p) => ({ x: origin.x + p.x * scale, y: origin.y + p.y * scale })),
   );
-  return { strokes, girth: Math.min(1, scale) };
+  return { strokes, girth: Math.min(1, scale), origin, scale };
 }
