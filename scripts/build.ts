@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 /**
  * @file scripts/build.ts
- * Builds the piece into one self-contained file, `dist/index.html`: shaders,
- * fonts and code inline, no requests, so it runs from a server or from disk.
+ * Builds the piece into `dist/`, ready to upload. `index.html` is the whole
+ * piece in one file (shaders, fonts and code inline), so it also runs from disk.
+ * Beside it go the files in `public/` and Cloudflare's `_headers`.
  */
 
-import { mkdirSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { build } from 'vite';
 
 const result = await build({
@@ -27,13 +29,38 @@ const swap = (html: string, tag: RegExp, replacement: string): string => {
   return html.replace(tag, () => replacement);
 };
 
-let html = text('.html');
 const code = text('.js').replaceAll('</script', '<\\/script');
+const style = text('.css');
+let html = text('.html');
 html = swap(html, /\s*<script type="module"[^>]*><\/script>/, '');
-html = swap(html, /<link rel="stylesheet"[^>]*>/, `<style>${text('.css')}</style>`);
+html = swap(html, /<link rel="stylesheet"[^>]*>/, `<style>${style}</style>`);
 html = swap(html, /<\/body>/, `<script type="module">${code}</script>\n  </body>`);
+
+const hash = (inline: string): string =>
+  `'sha256-${createHash('sha256').update(inline).digest('base64')}'`;
+
+// The page asks for nothing after it arrives, so the policy allows nothing but
+// its own two inline blocks. No `no-transform` in Cache-Control: it would also
+// stop Cloudflare compressing the page.
+const headers = `/*
+  Content-Security-Policy: default-src 'none'; script-src ${hash(code)}; style-src ${hash(style)}; font-src data:; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+
+/og.jpg
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=86400
+`;
 
 rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist');
+cpSync('public', 'dist', { recursive: true });
+await Bun.write('dist/_headers', headers);
 const size = await Bun.write('dist/index.html', html);
 console.log(`dist/index.html ${(size / 1024).toFixed(0)} KB`);

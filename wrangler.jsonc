@@ -1,0 +1,16 @@
+/**
+ * Cloudflare Workers static assets: `bun run deploy` uploads `dist/`. There is no
+ * Worker script, so requests are served from the edge cache and cost no compute.
+ * `scripts/build.ts` writes the response headers.
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vitrine",
+  "compatibility_date": "2026-12-15",
+  "assets": {
+    "directory": "./dist"
+  },
+  "routes": [{ "pattern": "vitrine.caseyjhand.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

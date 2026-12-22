@@ -27,7 +27,7 @@
   "bugs": {
     "url": "https://github.com/cyanheads/vitrine/issues"
   },
-  "homepage": "https://github.com/cyanheads/vitrine#readme",
+  "homepage": "https://vitrine.caseyjhand.com/",
   "engines": {
     "bun": ">=1.4",
     "node": ">=26"
@@ -35,6 +35,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5190 --strictPort",
     "build": "bun run scripts/build.ts",
+    "preview": "wrangler dev --local --ip 127.0.0.1 --port 5191",
+    "deploy": "bun run check && bun run build && wrangler deploy",
     "shoot": "bun run scripts/shoot.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
@@ -50,7 +52,8 @@
     "@webgpu/types": "^0.1.74",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
   },
   "dependencies": {
     "@fontsource/alegreya-sans": "^5.3.1"
