@@ -35,16 +35,19 @@ const KEYS: Record<string, { code: string; windowsVirtualKeyCode: number; text?:
   ' ': { code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
 };
 
+/** True once the case is lit or the card has said why it cannot be. */
+const READY = `document.querySelector('#case')?.role === 'application' ||
+  document.querySelector('.placard')?.dataset.shown === 'true'`;
+
 /**
- * True once the case is lit or the card has said why it cannot be. A production
- * build has no handle on `window`, so there the loaded page is all there is to
- * wait for.
+ * Cloudflare adds a bot check and an analytics beacon to pages it serves, and the
+ * page's policy refuses both. The first can only be theirs: a scene plays once the
+ * piece's own inline script has run.
  */
-const READY = `document.readyState === 'complete' && (
-  'vitrine' in window ||
-  document.querySelector('.placard')?.dataset.shown === 'true' ||
-  !document.querySelector('script[src*="/main.ts"]')
-)`;
+const REFUSED_ADDITIONS = [
+  'Executing inline script violates',
+  "Loading the script 'https://static.cloudflareinsights.com/",
+];
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -270,7 +273,9 @@ try {
     // The browser's own complaints: a blocked request, a breach of the content policy.
     if (message.method === 'Log.entryAdded') {
       const entry = message.params?.entry as { level: string; text: string; url?: string };
-      if (entry.level === 'error') report(`${entry.text} ${entry.url ?? ''}`);
+      if (entry.level === 'error' && !REFUSED_ADDITIONS.some((r) => entry.text.startsWith(r))) {
+        report(`${entry.text} ${entry.url ?? ''}`);
+      }
     }
   });
   const send: Send = (method, params = {}) =>
@@ -295,18 +300,22 @@ try {
     const planted = scene.before
       ? await send('Page.addScriptToEvaluateOnNewDocument', { source: scene.before })
       : null;
-    await send('Page.navigate', { url: values.url + (scene.fragment ?? '') });
+    const arrival = await send('Page.navigate', { url: values.url + (scene.fragment ?? '') });
 
     console.log(`${name} (${width}×${height}@${scale})`);
     const stopped = new Promise<never>((_, reject) => {
       raise = reject;
     });
-    await Promise.race([stage.until(READY).then(() => scene.play(stage)), stopped]).catch(
-      (error: Error) => {
-        failed = true;
-        console.error(`  ✗ ${error.message}`);
-      },
-    );
+    const play = async () => {
+      const unreachable = arrival.result?.errorText;
+      if (unreachable) throw new Error(`${values.url} did not open: ${unreachable}`);
+      await stage.until(READY);
+      await scene.play(stage);
+    };
+    await Promise.race([play(), stopped]).catch((error: Error) => {
+      failed = true;
+      console.error(`  ✗ ${error.message}`);
+    });
     if (planted?.result) await send('Page.removeScriptToEvaluateOnNewDocument', planted.result);
     for (const p of problems) console.error(`    ${p}`);
     if (failed) break;
