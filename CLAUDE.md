@@ -40,6 +40,6 @@ Commit and push verified work to `main` as it lands, after `bun run check`. A pu
 
 Release a batch that changes what visitors see, hear or do: bump `version` in `package.json` and the README badge, add `changelog/<minor>.x/<version>.md`, run `bun run changelog:build`, commit as `chore(release): <version> — <theme>`, then an annotated tag `v<version>` and a GitHub Release from the tag.
 
-Deploy from the release commit with `bun run deploy` (uses `CLOUDFLARE_API_TOKEN` from the shell). Then compare the live page with `dist/index.html` (Cloudflare adds two scripts before `</body>`, which the policy refuses), and run `bun run shoot --url https://vitrine.caseyjhand.com/ title`. The zone challenges anything that looks automated; a firewall rule named for Vitrine exempts `GET` and `HEAD` on `/` and `/index.html`, so link previews and `curl` get the page. If the title or the look has changed, retake `public/og.jpg` with `bun run shoot og` first.
+Deploy from the release commit with `bun run deploy` (uses `CLOUDFLARE_API_TOKEN` from the shell). Then compare the live page with `dist/index.html` (Cloudflare adds two scripts before `</body>`, which the policy refuses), and run `bun run shoot --url https://vitrine.caseyjhand.com/ title`. Cloudflare challenges automated requests except `GET` and `HEAD` on `/` and `/index.html`, so link previews and `curl` get the page. If the title or the look has changed, retake `public/og.jpg` with `bun run shoot og` first.
 
-The site is public and the repo is private. Never link the repo from the page, and leave its visibility to the owner.
+This repository is public. Keep credentials, hosting-account settings and local paths out of tracked files.
