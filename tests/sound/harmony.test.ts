@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CHORD_BEATS, frequencyOf, noteNames, pitchOf, rootOf } from '../../src/sound/harmony.ts';
+import {
+  CHORD_BEATS,
+  frequencyOf,
+  nearestTone,
+  noteNames,
+  pitchOf,
+  rootOf,
+} from '../../src/sound/harmony.ts';
 import { readVoice } from '../../src/world/voice.ts';
 import { line } from '../drawings.ts';
 
@@ -13,6 +20,22 @@ describe('harmony', () => {
     for (const pitch of second) expect([10, 2, 5, 9, 4]).toContain(pitch);
     expect(rootOf(0) % 12).toBe(2);
     expect(rootOf(CHORD_BEATS) % 12).toBe(10);
+  });
+
+  it('leaves room between low voices: a triad, never neighbouring tones', () => {
+    expect([0, 1, 2, 3].map((step) => pitchOf(step, -1, 0))).toEqual([50, 53, 57, 62]);
+    for (let chord = 0; chord < 4; chord++) {
+      const low = Array.from({ length: 8 }, (_, step) => pitchOf(step, -1, chord * CHORD_BEATS));
+      const gaps = low.slice(1).map((pitch, i) => pitch - (low[i] as number));
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('finds the nearest tone of the chord of the moment', () => {
+    expect(nearestTone(90.4, 0)).toBe(89);
+    expect(nearestTone(86, 0)).toBe(86);
+    expect(nearestTone(94, 0)).toBe(93);
+    expect(nearestTone(94, CHORD_BEATS)).toBe(94);
   });
 
   it('tunes A4 to 440 and names notes low to high', () => {

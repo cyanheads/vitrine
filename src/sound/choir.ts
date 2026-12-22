@@ -1,129 +1,107 @@
 /**
  * @file sound/choir.ts
- * Every sound in the case, synthesised: rubbed-glass voices, the squeal of the
- * line being drawn, breaking, mending, and the star's low hum.
+ * Listens to the world and gives it a voice, for as long as there is someone to
+ * hear. Everything is synthesised; `glass.ts` holds the sounds themselves.
  */
 
+import type { Creature } from '../world/creature.ts';
 import type { World, WorldEvent } from '../world/world.ts';
-import { frequencyOf, pitchOf, rootOf } from './harmony.ts';
+import { Glass, type Pen, type Sound } from './glass.ts';
+import { frequencyOf, nearestTone, pitchOf, rootOf } from './harmony.ts';
+import { played, remember, type Sung, sung } from './phrasing.ts';
+import { buildRoom } from './room.ts';
 
 const MASTER_LEVEL = 1.5;
-const REVERB_SECONDS = 5.2;
-/** Modes of a struck glass bar, relative to its fundamental. */
-const BAR_MODES = [1, 2.756, 5.404, 8.933];
+/** Time constant of the whole piece fading in or out. */
+const FADE_S = 0.06;
+/** Long enough for that fade to be inaudible before the clock stops. */
+const FADED_MS = 350;
+/** How long a creature's last note takes to give way to its next. */
+const LEGATO_S = 0.8;
+/** Events a browser counts as permission to make sound. For a finger, pressing
+ * down is not one: permission comes when it lifts. */
+const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+const CLINK_LOWEST = 86;
+const CLINK_RANGE = 13;
+/** Drawn length, in world units, of a piece that breaks as grandly as any. */
+const GRAND_LENGTH = 700;
+const HIGHEST_SHARD = 119;
 
 export class Choir {
   private context: AudioContext | null = null;
   private master!: GainNode;
-  private dry!: GainNode;
-  private wet!: GainNode;
-  private noise!: AudioBuffer;
-  private hum: { low: OscillatorNode; fifth: OscillatorNode; gain: GainNode } | null = null;
-  private pen: {
-    tone: OscillatorNode;
-    twin: OscillatorNode;
-    gain: GainNode;
-    hiss: GainNode;
-    band: BiquadFilterNode;
-    stop: () => void;
-  } | null = null;
+  private glass!: Glass;
+  private started = false;
+  private hidden = false;
+  /** Sound was turned on with the button, not merely left on. */
+  private asked = false;
+  private sleep: ReturnType<typeof setTimeout> | undefined;
+  private pen: Pen | null = null;
   private lastTip: { x: number; y: number } | null = null;
   private root = -1;
+  /** What each creature last sang by itself. */
+  private readonly memory = new WeakMap<Creature, Sung>();
+  /** The note each creature is sounding: a piece of glass has only one voice. */
+  private readonly sounding = new WeakMap<Creature, Sound>();
   muted = false;
 
-  /** Must be called from a user gesture; later calls resume a paused context. */
-  start(): void {
-    if (this.context) {
-      void this.context.resume();
-      return;
-    }
-    const context = new AudioContext({ latencyHint: 'interactive' });
-    this.context = context;
-    this.master = context.createGain();
-    this.master.gain.value = this.muted ? 0 : MASTER_LEVEL;
-    const limiter = context.createDynamicsCompressor();
-    limiter.threshold.value = -16;
-    limiter.knee.value = 18;
-    limiter.ratio.value = 5;
-    limiter.attack.value = 0.004;
-    limiter.release.value = 0.3;
-    this.master.connect(limiter).connect(context.destination);
+  constructor() {
+    // Opening the audio device blocks for a tenth of a second or more. Before the
+    // first picture that is a slightly longer dark; during a press it is a stutter.
+    setTimeout(() => this.open());
+    for (const gesture of GESTURES) addEventListener(gesture, () => this.resume(), true);
+  }
 
-    this.dry = context.createGain();
-    this.dry.gain.value = 0.55;
-    this.dry.connect(this.master);
-    this.wet = context.createGain();
-    this.wet.gain.value = 0.95;
-    const room = context.createConvolver();
-    room.buffer = buildRoom(context);
-    this.wet.connect(room).connect(this.master);
-    this.noise = buildNoise(context);
-    this.startHum(context);
+  /** Someone has touched the case: sound is welcome from here on. */
+  start(): void {
+    this.started = true;
+    this.open();
+    this.settle();
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (!this.context) return;
-    this.master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL, this.context.currentTime, 0.08);
+    this.asked = !muted;
+    this.settle();
   }
 
-  /** Quiet the audio thread while nobody can see the page. */
+  /** Nobody can see the page, or somebody can again. */
   setHidden(hidden: boolean): void {
-    if (!this.context) return;
-    void (hidden ? this.context.suspend() : this.context.resume());
+    this.hidden = hidden;
+    this.settle();
   }
 
   /** Follow the world for one frame. */
   update(world: World, events: readonly WorldEvent[], dt: number): void {
-    const { context } = this;
-    if (context?.state !== 'running') return;
-    const now = context.currentTime;
+    if (!this.audible || this.context?.state !== 'running') return;
+    const now = this.context.currentTime;
     this.followPen(world, dt, now);
 
     const root = rootOf(world.beat);
-    if (this.hum && root !== this.root) {
+    if (root !== this.root) {
       this.root = root;
-      this.hum.low.frequency.setTargetAtTime(frequencyOf(root), now, 0.7);
-      this.hum.fifth.frequency.setTargetAtTime(frequencyOf(root + 7) * 1.0015, now, 0.9);
+      this.glass.hum(frequencyOf(root), now);
     }
-    this.hum?.gain.gain.setTargetAtTime(0.05 * world.star.power, now, 0.4);
+    this.glass.shine(world.star.power, now);
 
     for (const event of events) {
       switch (event.type) {
-        case 'note': {
-          const { creature, step } = event;
-          const { voice } = creature;
-          this.sing(
-            frequencyOf(pitchOf(step, voice.register, world.beat)),
-            creature.light,
-            this.panOf(creature.x, world),
-            now,
-          );
+        case 'note':
+          this.sing(event.creature, event.step, event.played, world, now);
+          break;
+        case 'wake':
+          this.wake(event.creature, world, now);
+          break;
+        case 'clink': {
+          const pitch = nearestTone(CLINK_LOWEST + Math.random() * CLINK_RANGE, world.beat);
+          this.glass.tap(frequencyOf(pitch), 0.028 * event.strength, 0.5, event.x * 2 - 1, now);
           break;
         }
-        case 'wake': {
-          const { creature } = event;
-          const pan = this.panOf(creature.x, world);
-          [0, 2, 4].forEach((step, i) => {
-            const pitch = pitchOf(step, creature.voice.register, world.beat);
-            this.strike(frequencyOf(pitch + 12), 0.05, 1.1, pan, now + i * 0.085);
-          });
-          break;
-        }
-        case 'clink':
-          this.strike(
-            1500 + Math.random() * 1700,
-            0.05 * event.strength,
-            0.5,
-            event.x * 2 - 1,
-            now,
-          );
-          break;
         case 'shatter':
-          this.shatter(this.panOf(event.creature.x, world), now);
+          this.shatter(event.creature, world, now);
           break;
         case 'mend':
-          this.mend(world.beat, this.panOf(event.creature.x, world), now);
+          this.mend(event.creature, world, now);
           break;
         default:
           event satisfies never;
@@ -131,122 +109,118 @@ export class Choir {
     }
   }
 
+  private get audible(): boolean {
+    return this.started && !this.muted && !this.hidden;
+  }
+
+  private open(): void {
+    if (this.context) return;
+    // The balanced hint trades a few milliseconds nobody can hear for a deadline
+    // the audio thread can keep while the case is busy.
+    const context = new AudioContext({ latencyHint: 'balanced' });
+    this.context = context;
+    const room = buildRoom(context);
+    this.master = room.master;
+    this.glass = new Glass(context, room);
+    // A call or an alarm can stop the clock without asking.
+    context.onstatechange = () => this.resume();
+    this.settle();
+  }
+
+  /** Let the audio clock run only while someone can hear it. */
+  private settle(): void {
+    const { context, audible } = this;
+    if (!context) return;
+    clearTimeout(this.sleep);
+    this.master.gain.setTargetAtTime(audible ? MASTER_LEVEL : 0, context.currentTime, FADE_S);
+    if (audible) {
+      this.resume();
+      return;
+    }
+    this.pen?.lift(context.currentTime);
+    this.pen = null;
+    this.sleep = setTimeout(() => {
+      context.suspend().then(() => askForSpeaker(this.audible && this.asked));
+    }, FADED_MS);
+  }
+
+  private resume(): void {
+    const { context } = this;
+    if (!context || !this.audible) return;
+    askForSpeaker(this.asked);
+    if (context.state === 'running') return;
+    // Refused without a gesture, or during a call; the next gesture asks again.
+    context.resume().catch(() => {});
+  }
+
   private panOf(x: number, world: World): number {
     return Math.max(-0.9, Math.min(0.9, (x / world.view.width) * 1.7 - 0.85));
   }
 
-  private output(pan: number): StereoPannerNode {
-    const panner = (this.context as AudioContext).createStereoPanner();
-    panner.pan.value = Math.max(-1, Math.min(1, pan));
-    panner.connect(this.dry);
-    panner.connect(this.wet);
-    return panner;
+  private sing(creature: Creature, note: number, byStar: boolean, world: World, at: number): void {
+    const last = this.memory.get(creature);
+    const now = remember(creature, last, byStar);
+    this.memory.set(creature, now);
+    const delivery = byStar ? played(creature, note) : sung(creature, note, now, last);
+    const frequency = frequencyOf(pitchOf(note, creature.voice.register, world.beat));
+    this.sounding.get(creature)?.damp(at + delivery.lateS, LEGATO_S);
+    this.sounding.set(
+      creature,
+      this.glass.sing(frequency, this.panOf(creature.x, world), delivery, at),
+    );
   }
 
-  private partial(
-    frequency: number,
-    level: number,
-    at: number,
-    attack: number,
-    decay: number,
-    to: AudioNode,
-  ): void {
-    const context = this.context as AudioContext;
-    if (frequency > 14_000) return;
-    const oscillator = context.createOscillator();
-    oscillator.frequency.value = frequency;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(level, at + attack);
-    gain.gain.setTargetAtTime(0, at + attack, decay / 4);
-    oscillator.connect(gain).connect(to);
-    oscillator.start(at);
-    oscillator.stop(at + attack + decay * 1.7);
-    oscillator.onended = () => gain.disconnect();
+  /** It wakes trying over the first notes of its own tune. */
+  private wake(creature: Creature, world: World, at: number): void {
+    const { phrase, register } = creature.voice;
+    const pan = this.panOf(creature.x, world);
+    phrase
+      .filter((note) => note !== null)
+      .slice(0, 3)
+      .forEach((note, i) => {
+        const pitch = pitchOf(note, register, world.beat) + (register > 0 ? 0 : 12);
+        this.glass.tap(frequencyOf(pitch), 0.03, 1.1, pan, at + i * 0.085);
+      });
   }
 
-  /** A wet finger on a glass rim: almost pure, slow to speak, slightly beating. */
-  private sing(frequency: number, light: number, pan: number, at: number): void {
-    const to = this.output(pan);
-    const level = 0.1 * light ** 1.25 * Math.min(1, (520 / frequency) ** 0.35);
-    const attack = 0.2 - 0.14 * light;
-    const decay = 2.6 + 1.6 * light;
-    this.partial(frequency, level, at, attack, decay, to);
-    this.partial(frequency * 1.0027, level * 0.55, at, attack * 1.3, decay, to);
-    this.partial(frequency * 2, level * 0.17, at, attack * 0.8, decay * 0.6, to);
-    this.partial(frequency * 3.01, level * 0.05 * light, at, attack * 0.6, decay * 0.4, to);
-    // The brighter the light, the more the note is struck rather than bowed.
-    this.partial(frequency * 2.756, level * 0.16 * light * light, at, 0.003, 0.5, to);
-    this.partial(frequency * 5.404, level * 0.07 * light * light, at, 0.002, 0.26, to);
-  }
-
-  /** A tap on a glass bar. */
-  private strike(frequency: number, level: number, decay: number, pan: number, at: number): void {
-    const to = this.output(pan);
-    BAR_MODES.forEach((mode, i) => {
-      this.partial(frequency * mode, level / (1 + i * 1.6), at, 0.002, decay / (1 + i * 0.9), to);
-    });
-  }
-
-  private burst(level: number, decay: number, highpassHz: number, pan: number, at: number): void {
-    const context = this.context as AudioContext;
-    const source = context.createBufferSource();
-    source.buffer = this.noise;
-    const filter = context.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.value = highpassHz;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(level, at);
-    gain.gain.setTargetAtTime(0, at, decay / 4);
-    source.connect(filter).connect(gain).connect(this.output(pan));
-    source.start(at, Math.random());
-    source.stop(at + decay * 2);
-    source.onended = () => gain.disconnect();
-  }
-
-  private shatter(pan: number, at: number): void {
-    this.burst(0.3, 0.16, 2600, pan, at);
-    this.burst(0.1, 0.7, 5200, pan, at + 0.02);
-    for (let i = 0; i < 16; i++) {
-      const later = 0.62 * Math.random() ** 1.8;
-      const frequency = 1700 * 2 ** (Math.random() * 2.2);
-      this.strike(
-        frequency,
-        0.075 * (1 - later),
+  /**
+   * The piece's own note cracks, then a crash of any pitch at all, whose last
+   * shards land in the chord. Big glass breaks lower, into more, for longer.
+   */
+  private shatter(creature: Creature, world: World, at: number): void {
+    const { beat } = world;
+    const size = Math.min(1, creature.length / GRAND_LENGTH);
+    const level = 0.6 + 0.3 * size;
+    const pan = this.panOf(creature.x, world);
+    this.sounding.get(creature)?.damp(at, 0.2);
+    const crack = frequencyOf(pitchOf(0, creature.voice.register, beat));
+    this.glass.tap(crack, 0.1 * level, 0.35, pan, at);
+    this.glass.hiss(0.2 * level, 0.16, 2600, pan, at);
+    this.glass.hiss(0.07 * level, 0.5 + 0.4 * size, 5200, pan, at + 0.02);
+    const shards = Math.round(7 + 13 * size);
+    const lowest = 98 - 14 * size;
+    for (let i = 0; i < shards; i++) {
+      const fall = Math.random() ** 1.8;
+      const wild = lowest + Math.random() * (HIGHEST_SHARD - lowest);
+      this.glass.tap(
+        frequencyOf(fall > 0.35 ? nearestTone(wild, beat) : wild),
+        0.05 * level * (1 - 0.6 * fall),
         0.35 + Math.random() * 0.5,
         pan + (Math.random() - 0.5) * 0.9,
-        at + later,
+        at + (0.5 + size) * fall,
       );
     }
   }
 
-  private mend(beat: number, pan: number, at: number): void {
-    this.burst(0.03, 1.1, 3800, pan, at);
-    for (let i = 0; i < 5; i++)
-      this.sing(frequencyOf(pitchOf(i, 0, beat)), 0.6, pan, at + i * 0.07);
-  }
-
-  private startHum(context: AudioContext): void {
-    const gain = context.createGain();
-    gain.gain.value = 0;
-    gain.connect(this.dry);
-    gain.connect(this.wet);
-    const low = context.createOscillator();
-    const fifth = context.createOscillator();
-    low.type = 'triangle';
-    const quieter = context.createGain();
-    quieter.gain.value = 0.42;
-    low.connect(gain);
-    fifth.connect(quieter).connect(gain);
-    const drift = context.createOscillator();
-    drift.frequency.value = 0.07;
-    const depth = context.createGain();
-    depth.gain.value = 0.016;
-    drift.connect(depth).connect(gain.gain);
-    low.start();
-    fifth.start();
-    drift.start();
-    this.hum = { low, fifth, gain };
+  /** The shards run together again, up through the chord. Gentler than the break. */
+  private mend(creature: Creature, world: World, at: number): void {
+    const pan = this.panOf(creature.x, world);
+    this.glass.hiss(0.02, 1.1, 3800, pan, at);
+    const delivery = { force: 0.3, struck: 0.3, attackS: 0.2, lateS: 0, beatHz: 0.9, cents: 0 };
+    for (let i = 0; i < 5; i++) {
+      const frequency = frequencyOf(pitchOf(i, creature.voice.register, world.beat));
+      this.glass.sing(frequency, pan, delivery, at + i * 0.09);
+    }
   }
 
   /** The pen squeals at the height it is at, louder the faster it moves. */
@@ -254,92 +228,32 @@ export class Choir {
     const { trail } = world;
     if (!trail) {
       if (this.pen) {
-        this.pen.stop();
+        this.pen.lift(now);
         this.pen = null;
-        this.burst(0.035, 0.9, 3000, this.panOf(this.lastTip?.x ?? 0, world), now);
+        this.glass.hiss(0.025, 0.9, 3000, this.panOf(this.lastTip?.x ?? 0, world), now);
       }
       this.lastTip = null;
       return;
     }
     const tip = trail.points[trail.points.length - 1] as { x: number; y: number };
-    const pen = this.pen ?? this.startPen(now);
-    this.pen = pen;
     const speed = this.lastTip
       ? Math.hypot(tip.x - this.lastTip.x, tip.y - this.lastTip.y) / Math.max(dt, 1e-3)
       : 0;
     this.lastTip = { x: tip.x, y: tip.y };
-    const drive = Math.min(1, speed / 700);
-    const step = Math.round((1 - tip.y / world.view.height) * 9);
-    const frequency = frequencyOf(pitchOf(Math.max(0, step), 0, world.beat));
-    pen.tone.frequency.setTargetAtTime(frequency, now, 0.05);
-    pen.twin.frequency.setTargetAtTime(frequency * 1.006, now, 0.06);
-    pen.gain.gain.setTargetAtTime(0.012 + 0.045 * drive, now, 0.07);
-    pen.hiss.gain.setTargetAtTime(0.004 + 0.02 * drive, now, 0.05);
-    pen.band.frequency.setTargetAtTime(2400 + 2600 * drive, now, 0.08);
-  }
-
-  private startPen(now: number): NonNullable<typeof this.pen> {
-    const context = this.context as AudioContext;
-    const to = context.createGain();
-    to.connect(this.dry);
-    to.connect(this.wet);
-    const gain = context.createGain();
-    gain.gain.value = 0;
-    gain.connect(to);
-    const tone = context.createOscillator();
-    const twin = context.createOscillator();
-    tone.connect(gain);
-    twin.connect(gain);
-    const source = context.createBufferSource();
-    source.buffer = this.noise;
-    source.loop = true;
-    const band = context.createBiquadFilter();
-    band.type = 'bandpass';
-    band.Q.value = 2.2;
-    const hiss = context.createGain();
-    hiss.gain.value = 0;
-    source.connect(band).connect(hiss).connect(to);
-    tone.start(now);
-    twin.start(now);
-    source.start(now);
-    const stop = () => {
-      const end = context.currentTime;
-      gain.gain.setTargetAtTime(0, end, 0.12);
-      hiss.gain.setTargetAtTime(0, end, 0.06);
-      for (const node of [tone, twin, source]) node.stop(end + 0.8);
-      tone.onended = () => to.disconnect();
-    };
-    return { tone, twin, gain, hiss, band, stop };
+    const step = Math.max(0, Math.round((1 - tip.y / world.view.height) * 9));
+    const frequency = frequencyOf(pitchOf(step, 0, world.beat));
+    this.pen ??= this.glass.draw(frequency, now);
+    this.pen.follow(frequency, Math.min(1, speed / 700), now);
   }
 }
 
-/** Two seconds of white noise, shared by every burst. */
-function buildNoise(context: AudioContext): AudioBuffer {
-  const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-  return buffer;
-}
-
-/** A tall stone room: decaying stereo noise that darkens as it fades. */
-function buildRoom(context: AudioContext): AudioBuffer {
-  const rate = context.sampleRate;
-  const length = Math.floor(rate * REVERB_SECONDS);
-  const buffer = context.createBuffer(2, length, rate);
-  for (let channel = 0; channel < 2; channel++) {
-    const data = buffer.getChannelData(channel);
-    let smooth = 0;
-    let energy = 0;
-    for (let i = 0; i < length; i++) {
-      const t = i / rate;
-      const open = 0.62 * Math.exp(-t * 0.95) + 0.05;
-      smooth += (Math.random() * 2 - 1 - smooth) * open;
-      const swell = Math.min(1, t / 0.035);
-      data[i] = smooth * swell * Math.exp(-t * 1.25);
-      energy += (data[i] as number) ** 2;
-    }
-    const scale = 1 / Math.sqrt(energy);
-    for (let i = 0; i < length; i++) data[i] = (data[i] as number) * scale;
-  }
-  return buffer;
+/**
+ * On iPhones a page's sound obeys the silent switch unless the page asks to be a
+ * player, and being one pauses other apps' music. Nobody expects either from a
+ * first touch, so it is asked for only once someone has turned the sound on by
+ * hand, and given back in silence.
+ */
+function askForSpeaker(wanted: boolean): void {
+  const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+  if (audioSession) audioSession.type = wanted ? 'playback' : 'auto';
 }

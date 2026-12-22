@@ -15,6 +15,9 @@ const CHORDS: readonly (readonly number[])[] = [
 /** Grid beats each chord lasts: a little under fifteen seconds. */
 export const CHORD_BEATS = 32;
 
+/** Tones of a chord a low voice may sing: its triad. Down there a second is a growl. */
+const LOW_TONES = 3;
+
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 /** Lowest pitch of the middle register, D4. */
 const MIDDLE = 62;
@@ -26,11 +29,22 @@ function chordAt(beat: number): readonly number[] {
 /** MIDI pitch of the `step`th chord tone at or above a register's floor. */
 export function pitchOf(step: number, register: -1 | 0 | 1, beat: number): number {
   const chord = chordAt(beat);
+  const tones = register < 0 ? chord.slice(0, LOW_TONES) : chord;
   const floor = MIDDLE + register * 12;
   let seen = -1;
   for (let pitch = floor; ; pitch++) {
-    if (chord.includes(pitch % 12)) seen++;
+    if (tones.includes(pitch % 12)) seen++;
     if (seen === step) return pitch;
+  }
+}
+
+/** The chord tone nearest a pitch, for glass that is knocked rather than sung. */
+export function nearestTone(pitch: number, beat: number): number {
+  const chord = chordAt(beat);
+  const middle = Math.round(pitch);
+  for (let away = 0; ; away++) {
+    if (chord.includes((middle - away) % 12)) return middle - away;
+    if (chord.includes((middle + away) % 12)) return middle + away;
   }
 }
 
