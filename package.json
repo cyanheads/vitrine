@@ -1,6 +1,6 @@
 {
   "name": "vitrine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Draw with a star: the line is molten glass that cools, wakes up, and sings when light passes through it.",
