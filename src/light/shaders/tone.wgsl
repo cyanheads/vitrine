@@ -1,8 +1,12 @@
 // Scene-linear to display. Highlights roll off toward `peak`, which is 1 on a
 // standard display and higher where the canvas can exceed SDR white.
 fn tone(x: vec3f) -> vec3f {
-  let c = max(x, vec3f(0.0));
-  let luma = dot(c, vec3f(0.23, 0.69, 0.08));
+  let raw = max(x, vec3f(0.0));
+  // A toe: faint overlapping light sinks back into the dark, and what is bright
+  // stands clear of it.
+  let level = dot(raw, LUMA);
+  let c = raw * level / (level + 0.03);
+  let luma = dot(c, LUMA);
   let mapped = F.peak * luma * (1.0 + luma * 0.12) / (F.peak + luma * 1.05);
   let kept = c * (mapped / max(luma, 1e-5));
   let each = F.peak * c / (F.peak + c);

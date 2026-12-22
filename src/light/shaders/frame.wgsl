@@ -22,9 +22,9 @@ struct Frame {
   peak: f32,
   emitters: f32,
   dust: f32,
-  reserved0: f32,
-  reserved1: f32,
-  reserved2: f32,
+  voices: f32,
+  voiceRays: f32,
+  reserved: f32,
 }
 
 struct Shape {
@@ -32,15 +32,18 @@ struct Shape {
   tint: vec3f,
   bevel: f32,
   sung: vec3f,
-  place: f32,
   first: u32,
   count: u32,
   kind: u32,
-  reserved: u32,
 }
 
 const TAU = 6.28318530718;
 const BINS = 8192u;
+const LUMA = vec3f(0.23, 0.69, 0.08);
+// The light buffer's alpha holds the squared brightness of every ray, summed and
+// scaled to suit half floats. Against the square of the sum it tells how few rays
+// made the light at a point, which is how grainy it is there.
+const GRAIN = 1024.0;
 
 @group(0) @binding(0) var<uniform> F: Frame;
 

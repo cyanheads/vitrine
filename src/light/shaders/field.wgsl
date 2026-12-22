@@ -26,7 +26,7 @@ fn quad(@builtin(vertex_index) v: u32, @builtin(instance_index) id: u32) -> Quad
 
 struct Field {
   @location(0) surface: vec4f,
-  @location(1) body: vec4f,
+  @location(1) body: vec2f,
   @builtin(frag_depth) depth: f32,
 }
 
@@ -77,8 +77,8 @@ fn ribbon(s: Shape, p: vec2f) -> Field {
   if (h > 0.0 && h < 1.0) { n = normalize(n - normalize(b.xy - a.xy) * taper); }
   let d = select(best, smoothD, best < 4.0 && abs(smoothD - best) < 3.0);
   var out: Field;
-  out.surface = vec4f(d, n, f32(0));
-  out.body = vec4f(c.z, c.w, (f32(index) + h) / f32(last + 1), 0.0);
+  out.surface = vec4f(d, n, 0.0);
+  out.body = vec2f(c.z, c.w);
   return out;
 }
 
@@ -116,7 +116,7 @@ fn solid(s: Shape, p: vec2f) -> Field {
   }
   var out: Field;
   out.surface = vec4f(d, normal, 0.0);
-  out.body = vec4f(s.bevel, heat, 0.0, 0.0);
+  out.body = vec2f(s.bevel, heat);
   return out;
 }
 

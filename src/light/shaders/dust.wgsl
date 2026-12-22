@@ -26,7 +26,7 @@ fn mote(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Mote 
   let lit = textureSampleLevel(light, linearClamp, p / F.view, 0.0).rgb;
   // Motes answer to bright caustics far more than to the dim room.
   let level = dot(lit, vec3f(0.33));
-  let bright = tone(lit * smoothstep(0.02, 0.5, level) * (0.25 + 1.6 * pow(e, 5.0)) * twinkle * twinkle);
+  let bright = tone(lit * smoothstep(0.01, 0.3, level) * (0.6 + 3.0 * pow(e, 5.0)) * twinkle * twinkle);
   let size = (0.5 + 0.8 * pow(e, 4.0)) * max(F.canvas.x / F.view.x, 1.0) * 1.15;
   let uv = p / F.view;
   var out: Mote;

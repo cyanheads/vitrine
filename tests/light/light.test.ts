@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Quality } from '../../src/light/quality.ts';
+import { Renderer } from '../../src/light/renderer.ts';
 import { fitView } from '../../src/light/scene.ts';
 import {
   buildSpectrum,
@@ -66,6 +67,75 @@ describe('quality', () => {
     expect(quality.level).toBe(1);
     feed(quality, 16, 4000);
     expect(quality.level).toBe(1);
+  });
+
+  /** Run for a while on a machine that takes `paceOf(level)` over each frame. */
+  const play = (quality: Quality, seconds: number, paceOf: (level: number) => number) => {
+    const seen = new Set<number>();
+    for (let ms = 0; ms < seconds * 1000; ) {
+      const pace = paceOf(quality.level);
+      ms += pace;
+      quality.update(pace);
+      seen.add(quality.level);
+    }
+    return seen;
+  };
+
+  it('returns to where it was when drawing less does not help', () => {
+    const phone = new Quality(2);
+    expect(play(phone, 8, () => 33.3)).toContain(0);
+    expect(phone.level).toBe(2);
+    expect(play(phone, 12, () => 33.3)).toEqual(new Set([2]));
+  });
+
+  it('stays at the cheapest tier when each step down did help', () => {
+    const quality = new Quality(3);
+    play(quality, 20, (level) => [24, 31, 45, 60][level] as number);
+    expect(quality.level).toBe(0);
+  });
+
+  it('goes back only as far as the pace holds', () => {
+    // A 30 Hz display whose GPU can keep up at every tier but the top one.
+    const quality = new Quality(3);
+    play(quality, 12, (level) => (level === 3 ? 66.6 : 33.3));
+    expect(quality.level).toBe(2);
+    play(quality, 60, (level) => (level === 3 ? 66.6 : 33.3));
+    expect(quality.level).toBe(2);
+  });
+
+  it('expects full speed again once a slow display speeds up', () => {
+    const quality = new Quality(3);
+    play(quality, 12, () => 33.3);
+    expect(quality.level).toBe(3);
+    play(quality, 5, () => 16.7);
+    play(quality, 5, (level) => (level === 3 ? 30 : 16.7));
+    expect(quality.level).toBe(2);
+  });
+});
+
+describe('starting the renderer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const start = (gpu: unknown) => {
+    vi.stubGlobal('navigator', { gpu });
+    return Renderer.create({} as HTMLCanvasElement, () => {});
+  };
+
+  it('says why there is no light to be had', async () => {
+    await expect(start(undefined)).rejects.toMatchObject({ reason: 'no-webgpu' });
+    await expect(start({ requestAdapter: async () => null })).rejects.toMatchObject({
+      reason: 'no-adapter',
+    });
+  });
+
+  it('reports an adapter that will not give up a device, and keeps the cause', async () => {
+    const cause = new Error('out of memory');
+    const requestDevice = () => Promise.reject(cause);
+    await expect(start({ requestAdapter: async () => ({ requestDevice }) })).rejects.toMatchObject({
+      name: 'UnsupportedError',
+      reason: 'no-device',
+      cause,
+    });
   });
 });
 
