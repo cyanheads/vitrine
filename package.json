@@ -1,0 +1,58 @@
+{
+  "name": "vitrine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Draw with a star: the line is molten glass that cools, wakes up, and sings when light passes through it.",
+  "keywords": [
+    "webgpu",
+    "wgsl",
+    "ray-tracing",
+    "caustics",
+    "dispersion",
+    "generative-art",
+    "generative-music",
+    "web-audio",
+    "creative-coding",
+    "interactive-art",
+    "typescript",
+    "cyanheads"
+  ],
+  "author": "Casey Hand <casey@caseyjhand.com> (https://caseyjhand.com)",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cyanheads/vitrine.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cyanheads/vitrine/issues"
+  },
+  "homepage": "https://github.com/cyanheads/vitrine#readme",
+  "engines": {
+    "bun": ">=1.4",
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5190 --strictPort",
+    "build": "bun run scripts/build.ts",
+    "shoot": "bun run scripts/shoot.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "check": "bun run typecheck && bun run lint && bun run test && bun run changelog:check",
+    "changelog:build": "bun run scripts/build-changelog.ts",
+    "changelog:check": "bun run scripts/build-changelog.ts --check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.5.0",
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@fontsource/alegreya-sans": "^5.3.1"
+  }
+}
