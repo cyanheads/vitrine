@@ -114,8 +114,10 @@ fn march(p: vec2f, dir: vec2f, inside: bool) -> March {
     let d = side * s.x;
     if (d < 0.2) {
       // Land on the surface itself. Stopping wherever the last step fell scatters
-      // neighbouring rays, which glass then magnifies into streaks.
-      return March(t + d / max(-side * dot(dir, s.yz), 0.2), true);
+      // neighbouring rays, which glass then magnifies into streaks. Never land behind
+      // the start: a ray let into a splinter thinner than the step off its surface is
+      // already out the far side, and a negative length would brighten it.
+      return March(max(t + d / max(-side * dot(dir, s.yz), 0.2), 0.0), true);
     }
     t += max(d * 0.94, 0.4);
   }
