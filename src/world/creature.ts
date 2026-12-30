@@ -234,7 +234,12 @@ export class Creature {
   /** A place on its glass, as near its middle as there is. */
   get perch(): Point {
     const { x, y } = this;
-    if (this.phase === 'broken' || this.distance(x, y) < 0) return { x, y };
+    return this.phase === 'broken' ? { x, y } : this.onGlass({ x, y });
+  }
+
+  /** The point itself if it is in the glass, otherwise the nearest node. */
+  private onGlass({ x, y }: Point): Point {
+    if (this.distance(x, y) < 0) return { x, y };
     const i = this.nearestNode(x, y);
     return { x: this.pos[i * 2] as number, y: this.pos[i * 2 + 1] as number };
   }
@@ -277,7 +282,8 @@ export class Creature {
   /** Break at a point. Mends by itself. */
   shatter(at: Point): boolean {
     if (this.phase === 'broken') return false;
-    this.shards = shatter(this.body, this.length, at, this.random);
+    // A blow can land a little beside the glass; the cracks still start in it.
+    this.shards = shatter(this.body, this.length, this.onGlass(at), this.random);
     if (this.shards.length === 0) return false;
     this.phase = 'broken';
     this.brokenFor = 0;

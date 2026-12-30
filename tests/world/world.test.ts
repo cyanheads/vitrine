@@ -163,6 +163,17 @@ describe('breaking', () => {
     expect(lens.bodies).toHaveLength(1);
   });
 
+  it('is cut from its own glass even when the blow lands beside it', () => {
+    const world = newCase();
+    const pearl = draw(world, [{ x: 600, y: 400 }]);
+    run(world, 3);
+    expect(world.strike(pearl.x + 36, pearl.y, FINGER.glass)).toBe(true);
+    // A pearl is 21 units from middle to edge.
+    for (const { x, y } of nodesOf(world)) {
+      expect(Math.hypot(x - pearl.x, y - pearl.y)).toBeLessThan(23);
+    }
+  });
+
   it('does nothing where there is no glass', () => {
     expect(newCase().strike(50, 50)).toBe(false);
   });
@@ -293,6 +304,19 @@ describe('the star', () => {
     const left = { ...world.star.goal };
     run(world, 3);
     expect(world.star.goal).toEqual(left);
+  });
+
+  it('stays behind when the piece it is visiting leaves', () => {
+    const world = newCase();
+    draw(world, ring(300, 300, 60));
+    run(world, 3);
+    world.visitNext();
+    run(world, 1);
+    world.empty();
+    run(world, 12);
+    expect(world.creatures).toHaveLength(0);
+    expect(world.star.x).toBeGreaterThan(0);
+    expect(world.star.y).toBeGreaterThan(0);
   });
 
   it('has nothing to visit in an empty case', () => {
@@ -468,6 +492,19 @@ describe('holding a piece', () => {
 
   it('throws it out of the case', () => {
     expect(carry(900).world.creatures).toHaveLength(0);
+  });
+
+  it('keeps it if it is caught on its way out, even from a full case', () => {
+    const world = newCase();
+    const first = draw(world, ring(600, 400, 40));
+    for (let i = 0; i < 20; i++) draw(world, [{ x: 100 + i * 50, y: 120 + (i % 2) * 560 }]);
+    expect(first.leaving).toBe(true);
+    expect(world.press(first.x, first.y)).toBe('hold');
+    world.lift();
+    expect(first.leaving).toBe(false);
+    expect(world.creatures.filter((c) => !c.leaving)).toHaveLength(20);
+    run(world, 12);
+    expect(world.creatures).toContain(first);
   });
 
   it('puts it out when it is let go at the very edge, however slowly it got there', () => {

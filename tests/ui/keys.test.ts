@@ -129,6 +129,25 @@ describe('Space', () => {
     expect(world.creatures).toHaveLength(0);
   });
 
+  it('starts afresh after something else has ended its line', () => {
+    const { world, said, hold } = atTheKeys();
+    hold(' ', 0.05);
+    hold('ArrowRight', 0.6);
+    // Turning a phone finishes a line where it is.
+    world.resize({ width: 790, height: 1265 });
+    const [rod] = world.creatures;
+    hold(' ', 0.05);
+    expect(said).toEqual(['Drawing.', `Holding ${rod?.name}.`]);
+    // A click somewhere else puts down what is held, and makes its own pearl.
+    world.press(700, 100);
+    expect(world.lift()?.outline.form).toBe('pearl');
+    expect(world.trail).toBeNull();
+    world.pointTo(100, 1200);
+    hold(' ', 0.05);
+    expect(said).toHaveLength(3);
+    expect(said.at(-1)).toBe('Drawing.');
+  });
+
   it('belongs to a button that has the focus', () => {
     const { world, target, send } = atTheKeys();
     const button = Object.assign(new EventTarget(), { tagName: 'BUTTON' });

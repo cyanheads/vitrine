@@ -226,6 +226,8 @@ export class World {
    * otherwise start a line.
    */
   press(x: number, y: number, grip: Grip = CURSOR_GRIP): 'hold' | 'carry' | 'draw' {
+    // A mouse can press while the keyboard has something in hand.
+    if (this.busy) this.lift();
     const onStar = Math.hypot(x - this.star.x, y - this.star.y) < grip.star;
     if (onStar && !this.creatureAt(x, y, grip.glass)) {
       this.pointTo(x, y);
@@ -236,6 +238,11 @@ export class World {
     this.pointTo(x, y);
     const creature = this.creatureAt(x, y, grip.glass);
     if (creature) {
+      if (creature.leaving) {
+        // Caught on its way out, it stays, and is the last to be crowded out again.
+        this.creatures.splice(this.creatures.indexOf(creature), 1);
+        this.admit(creature);
+      }
       this.held = { creature, node: creature.nearestNode(x, y), x, y };
       return 'hold';
     }
@@ -316,6 +323,11 @@ export class World {
     this.star.narrow(amount);
   }
 
+  /** Has the visitor a line, a piece or the star in hand? */
+  get busy(): boolean {
+    return this.held !== null || this.carried !== null || (this.trail !== null && !this.script);
+  }
+
   /** Is the title still being written? */
   get writing(): boolean {
     return this.script !== null;
@@ -374,10 +386,16 @@ export class World {
     drawnAt?: Date,
   ): Creature {
     const creature = this.blow(outline, phase, heatAt, drawnAt);
+    this.admit(creature);
+    return creature;
+  }
+
+  /** Take a piece in to stay, and send the oldest out if that is one too many. */
+  private admit(creature: Creature): void {
+    creature.leaving = false;
     this.creatures.push(creature);
     const staying = this.creatures.filter((c) => !c.leaving);
     if (staying.length > MAX_CREATURES) (staying[0] as Creature).leaving = true;
-    return creature;
   }
 
   /** Make a piece without putting it in the case. */
@@ -584,8 +602,9 @@ export class World {
   private moveStar(dt: number): void {
     const { star, visiting, view } = this;
     if (visiting) {
-      if (this.creatures.includes(visiting)) star.sendTo(visiting.perch.x, visiting.perch.y);
-      else this.visiting = null;
+      // A piece on its way out would take the only light with it.
+      if (visiting.leaving) this.visiting = null;
+      else star.sendTo(visiting.perch.x, visiting.perch.y);
     }
     // A claimed star has left the title's pen; the glass runs on without it.
     const drawing = this.trail !== null && !(this.script && star.claimed);

@@ -54,8 +54,7 @@ export class Keys {
   private readonly held = new Set<Held>();
   private readonly velocity = { x: 0, y: 0 };
   private steeredFor = 0;
-  /** Space has started something that is not finished. */
-  private busy = false;
+  /** Time since Space last started something, and whether the star has moved since. */
   private busyFor = 0;
   private moved = false;
 
@@ -76,7 +75,7 @@ export class Keys {
     const x = way('left', 'right');
     const y = way('up', 'down');
     this.steeredFor = x || y ? this.steeredFor + dt : 0;
-    const fast = this.busy ? FAST_DRAWING : FAST;
+    const fast = world.busy ? FAST_DRAWING : FAST;
     const speed = SLOW + (fast - SLOW) * Math.min(1, this.steeredFor / RAMP_SECONDS) ** 2;
     const share = speed / Math.max(1, Math.hypot(x, y));
     const blend = 1 - Math.exp(-dt * TURN_RATE);
@@ -110,14 +109,13 @@ export class Keys {
       return;
     }
     if (key === 'Escape') {
-      this.busy = false;
       this.world.cancel();
       return;
     }
     this.hooks.onKey();
     if (held) this.held.add(held);
     else if (key === ' ') this.useStar();
-    else if (this.busy) return;
+    else if (this.world.busy) return;
     else if (key === 'b') this.breakPiece();
     else if (!this.world.visitNext()) this.hooks.say('The case is empty.');
   }
@@ -125,19 +123,18 @@ export class Keys {
   private up(event: KeyboardEvent): void {
     const held = HELD_KEYS.get(event.key);
     if (held) this.held.delete(held);
-    if (event.key === ' ' && this.busy && this.moved && this.busyFor > TAP_SECONDS) {
+    if (event.key === ' ' && this.world.busy && this.moved && this.busyFor > TAP_SECONDS) {
       this.finish();
     }
   }
 
   private useStar(): void {
-    if (this.busy) {
+    if (this.world.busy) {
       this.finish();
       return;
     }
     const { goal } = this.world.star;
     const piece = this.world.creatureAt(goal.x, goal.y, KEY_GRIP.glass);
-    this.busy = true;
     this.busyFor = 0;
     this.moved = false;
     this.world.press(goal.x, goal.y, KEY_GRIP);
@@ -145,7 +142,6 @@ export class Keys {
   }
 
   private finish(): void {
-    this.busy = false;
     this.hooks.onRelease(this.world.lift() !== null);
   }
 
