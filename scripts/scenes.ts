@@ -381,6 +381,20 @@ export const SCENES: Record<string, Scene> = {
       await s.shoot('phone');
     },
   },
+  // Opened in a background tab by a browser that gives such a page no size, then looked at.
+  background: {
+    ...PHONE,
+    before: `{
+      const { get } = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+      let seen = false;
+      setTimeout(() => { seen = true; }, 1000);
+      Object.defineProperty(window, 'innerWidth', { get: () => (seen ? get.call(window) : 0) });
+    }`,
+    play: async (s) => {
+      await s.wait(6);
+      await s.shoot();
+    },
+  },
   // Turn a phone while the title is up, while it is being written, and with a case drawn.
   rotate: {
     ...PHONE,

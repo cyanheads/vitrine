@@ -41,6 +41,10 @@ const UNSUPPORTED: Record<UnsupportedError['reason'], Notice> = {
 const canvas = document.querySelector<HTMLCanvasElement>('#case');
 if (!canvas) throw new Error('The page is missing #case.');
 
+// Firefox on Android gives a page opened in a background tab no size, and nothing can
+// be laid out in it. Frames only come once someone looks.
+while (innerWidth === 0 || innerHeight === 0) await new Promise(requestAnimationFrame);
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const coarse = matchMedia('(pointer: coarse)').matches;
 const world = new World(fitView(innerWidth, innerHeight), { calm: calm.matches });
