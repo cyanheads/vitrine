@@ -7,6 +7,7 @@ import {
   pitchOf,
   rootOf,
 } from '../../src/sound/harmony.ts';
+import { shapeStroke } from '../../src/world/stroke.ts';
 import { readVoice } from '../../src/world/voice.ts';
 import { line } from '../drawings.ts';
 
@@ -55,5 +56,13 @@ describe('a voice', () => {
   it('gives small things high voices and large things low ones', () => {
     expect(readVoice(line(0, 0, 60, 0), 60, 0).register).toBe(1);
     expect(readVoice(line(0, 0, 600, 0), 600, 0).register).toBe(-1);
+  });
+
+  it('does not depend on where the shape was drawn', () => {
+    // These snap to 260 units wide, the edge of the low register, give or take a rounding.
+    const registers = [100.1, 333.3, 411.7].map(
+      (x) => readVoice(shapeStroke(line(x, 300, x + 259.9, 300)).points, 260, 0).register,
+    );
+    expect(registers).toEqual([0, 0, 0]);
   });
 });

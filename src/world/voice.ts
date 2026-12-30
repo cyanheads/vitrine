@@ -18,7 +18,7 @@ export interface Voice {
 }
 
 const RANGE_STEPS = 7;
-/** Settles exact halves one way, so moving a shape can never change its tune. */
+/** Settles exact ties one way, so moving a shape can never change its tune. */
 const TIE_BREAK = 1e-6;
 
 export function readVoice(points: readonly Point[], length: number, seed: number): Voice {
@@ -55,6 +55,6 @@ export function readVoice(points: readonly Point[], length: number, seed: number
     phrase,
     places,
     pace: length > 520 ? 1 : length > 220 ? 2 : 3,
-    register: span > 260 ? -1 : span > 110 ? 0 : 1,
+    register: span > 260 + TIE_BREAK ? -1 : span > 110 + TIE_BREAK ? 0 : 1,
   };
 }
