@@ -69,9 +69,13 @@ export function listen(
       canvas.setPointerCapture(event.pointerId);
       fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (fingers.size === 2) {
-        world.cancel();
-        world.pointTo(before.x, before.y);
-        active = null;
+        // What the first finger began was only the start of a pair. A finger left over
+        // from an earlier pair began nothing, and the star is where that pair took it.
+        if (active !== null) {
+          world.cancel();
+          world.pointTo(before.x, before.y);
+          active = null;
+        }
         pair = measurePair();
         return;
       }
@@ -126,6 +130,8 @@ export function listen(
 
   const release = (event: PointerEvent) => {
     fingers.delete(event.pointerId);
+    // The two left of three may not be the two last measured.
+    if (fingers.size === 2) pair = measurePair();
     if (event.pointerId !== active) return;
     active = null;
     canvas.dataset.mode = 'idle';
