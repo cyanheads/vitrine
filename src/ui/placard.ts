@@ -58,9 +58,16 @@ function list(names: readonly string[]): string {
 }
 
 function describeDate(date: Date): string {
+  const now = new Date();
   const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const today = new Date().toDateString() === date.toDateString();
-  const day = today ? 'today' : date.toLocaleDateString([], { month: 'long', day: 'numeric' });
+  if (date.toDateString() === now.toDateString()) return `Drawn today at ${time}`;
+  // A link may be opened years after it was made.
+  const thisYear = date.getFullYear() === now.getFullYear();
+  const day = date.toLocaleDateString([], {
+    month: 'long',
+    day: 'numeric',
+    ...(thisYear ? {} : { year: 'numeric' }),
+  });
   return `Drawn ${day} at ${time}`;
 }
 
