@@ -47,15 +47,15 @@
     "changelog:check": "bun run scripts/build-changelog.ts --check"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@types/bun": "^1.5.0",
     "@webgpu/types": "^0.1.74",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
-    "wrangler": "^4.176.0"
+    "wrangler": "^4.177.0"
   },
   "dependencies": {
-    "@fontsource/alegreya-sans": "^5.3.1"
+    "@fontsource/alegreya-sans": "^6.0.1"
   }
 }
