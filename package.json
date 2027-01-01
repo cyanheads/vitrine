@@ -57,5 +57,8 @@
   },
   "dependencies": {
     "@fontsource/alegreya-sans": "^6.0.1"
+  },
+  "overrides": {
+    "ws": "^8.23.4"
   }
 }
