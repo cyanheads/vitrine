@@ -1,5 +1,11 @@
 # vitrine
 
+**Visibility:** public
+**GitHub Issues:** yes — run `gh issue list` before starting; file what you don't fix
+**Releases:** yes — version bump, dated changelog, annotated tag, GitHub Release
+**Gate:** `bun run check`
+**Ships to:** vitrine.caseyjhand.com, with `bun run deploy`
+
 An interactive browser piece: the visitor draws molten glass with a star, the glass cools into swimming creatures, and the star's traced light refracts through them and makes them sing. TypeScript and WGSL on WebGPU and Web Audio, built with Vite into one HTML file. No backend: it is live at https://vitrine.caseyjhand.com/ as a Cloudflare Worker with static assets and no script.
 
 **Orientation:** this file is the behavioral layer. `README.md` has the controls, commands and directory map. `docs/design.md` has the render passes and the decisions with their reasons; read it before changing how anything looks or moves.
